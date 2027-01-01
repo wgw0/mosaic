@@ -211,6 +211,12 @@ impl Security {
                         }
                         ui.label(RichText::new(flag.reason).strong());
                         ui.label(flag.path.display().to_string());
+                        if !flag.copies.is_empty() {
+                            let all: Vec<String> =
+                                flag.copies.iter().map(|p| p.display().to_string()).collect();
+                            ui.label(RichText::new(format!("+{} identical", all.len())).weak())
+                                .on_hover_text(all.join("\n"));
+                        }
                     });
                 }
             });
@@ -260,6 +266,9 @@ fn report(date: &str, flags: &[Flag], results: &HashMap<PathBuf, Verdict>) -> St
             f.reason,
             word(results.get(&f.path))
         ));
+        for copy in &f.copies {
+            out.push_str(&format!("  Identical copy: {}\r\n", plain(copy)));
+        }
     }
     out
 }
@@ -307,14 +316,15 @@ mod tests {
     #[test]
     fn report_lists_results_and_exposes_hidden_characters() {
         let flags = [
-            Flag { path: "C:\\a\u{202e}fdp.exe".into(), reason: "Hidden" },
-            Flag { path: "C:\\b.vbs".into(), reason: "Script" },
+            Flag { path: "C:\\a\u{202e}fdp.exe".into(), reason: "Hidden", copies: vec!["C:\\copy.exe".into()] },
+            Flag { path: "C:\\b.vbs".into(), reason: "Script", copies: Vec::new() },
         ];
         let results = HashMap::from([(flags[1].path.clone(), Verdict::Clean)]);
         let text = report("today", &flags, &results);
         assert!(!text.contains('\u{202e}'));
         assert!(text.contains("\\u{202e}"));
         assert!(text.contains("Defender: Not scanned"));
+        assert!(text.contains("Identical copy: C:\\copy.exe"));
         assert!(text.contains("Defender: No threats found"));
     }
 }

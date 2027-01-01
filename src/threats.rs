@@ -2,6 +2,7 @@
 //! A flag means "worth checking", never "this is malware".
 
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const RUNNABLE: &[&str] = &[
@@ -10,17 +11,22 @@ const RUNNABLE: &[&str] = &[
 ];
 /// Programs Windows can carry a signature inside.
 const SIGNABLE: &[&str] = &["exe", "scr", "com", "msi"];
-const SCRIPTS: &[&str] = &["bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "wsf", "hta"];
+/// Plain `.js` is left out: temporary folders fill with app code of that kind.
+const SCRIPTS: &[&str] = &["bat", "cmd", "ps1", "vbs", "vbe", "jse", "wsf", "hta"];
 const LOOKS_HARMLESS: &[&str] = &[
     "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "jpg", "jpeg", "png", "gif", "mp3",
     "mp4", "zip",
 ];
 const MAX_FLAGS: usize = 200;
+/// Looked at before identical files are merged.
+const MAX_FOUND: usize = 2000;
 const MAX_DEPTH: usize = 8;
 
 pub struct Flag {
     pub path: PathBuf,
     pub reason: &'static str,
+    /// Other files with exactly the same contents and reason.
+    pub copies: Vec<PathBuf>,
 }
 
 fn extension(name: &str) -> String {
@@ -91,11 +97,51 @@ pub fn signed(_: &Path) -> bool {
 
 /// Looks through folders where downloads and droppers tend to land.
 pub fn check(folders: &[PathBuf]) -> Vec<Flag> {
-    let mut flags = Vec::new();
+    let mut found = Vec::new();
     for folder in folders {
-        walk(folder, 0, &mut flags);
+        walk(folder, 0, &mut found);
     }
-    flags
+    // Mosaic is unsigned too, and flagging itself helps nobody.
+    if let Ok(own) = std::env::current_exe() {
+        found.retain(|f| !identical(&f.path, &own));
+    }
+    merge(found)
+}
+
+/// Same length and same bytes.
+fn identical(a: &Path, b: &Path) -> bool {
+    let size = |p: &Path| fs::metadata(p).map(|m| m.len()).ok();
+    if size(a).is_none() || size(a) != size(b) {
+        return false;
+    }
+    let (Ok(mut a), Ok(mut b)) = (fs::File::open(a), fs::File::open(b)) else {
+        return false;
+    };
+    let (mut x, mut y) = (vec![0; 1 << 16], vec![0; 1 << 16]);
+    loop {
+        let Ok(n) = a.read(&mut x) else { return false };
+        if n == 0 {
+            return true;
+        }
+        if b.read_exact(&mut y[..n]).is_err() || x[..n] != y[..n] {
+            return false;
+        }
+    }
+}
+
+fn merge(found: Vec<Flag>) -> Vec<Flag> {
+    let mut rows: Vec<Flag> = Vec::new();
+    for flag in found {
+        match rows
+            .iter_mut()
+            .find(|r| r.reason == flag.reason && identical(&r.path, &flag.path))
+        {
+            Some(row) => row.copies.push(flag.path),
+            None => rows.push(flag),
+        }
+    }
+    rows.truncate(MAX_FLAGS);
+    rows
 }
 
 fn walk(dir: &Path, depth: usize, flags: &mut Vec<Flag>) {
@@ -103,7 +149,7 @@ fn walk(dir: &Path, depth: usize, flags: &mut Vec<Flag>) {
         return;
     };
     for entry in entries.flatten() {
-        if flags.len() >= MAX_FLAGS {
+        if flags.len() >= MAX_FOUND {
             return;
         }
         let Ok(kind) = entry.file_type() else { continue };
@@ -133,7 +179,11 @@ fn walk(dir: &Path, depth: usize, flags: &mut Vec<Flag>) {
             }
         });
         if let Some(reason) = reason {
-            flags.push(Flag { path, reason });
+            flags.push(Flag {
+                path,
+                reason,
+                copies: Vec::new(),
+            });
         }
     }
 }
@@ -227,6 +277,35 @@ mod tests {
         fs::write(&file, "not a program").unwrap();
         assert!(!signed(&file));
         fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn merges_identical_files_and_ignores_plain_js() {
+        let dir = std::env::temp_dir().join(format!("mosaic-merge-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for (name, text) in [("a.bat", "same"), ("b.bat", "same"), ("c.bat", "diff"), ("d.js", "x")] {
+            fs::write(dir.join(name), text).unwrap();
+        }
+        let rows = check(std::slice::from_ref(&dir));
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.iter().map(|r| r.copies.len()).sum::<usize>(), 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Only counts what the rules find in the real folders.
+    #[test]
+    #[ignore]
+    fn count_real_flags() {
+        let var = |k: &str| PathBuf::from(std::env::var_os(k).unwrap());
+        let rows = check(&[
+            var("USERPROFILE").join("Downloads"),
+            var("LOCALAPPDATA").join("Temp"),
+        ]);
+        let copies: usize = rows.iter().map(|r| r.copies.len()).sum();
+        println!("{} rows, {copies} identical copies merged", rows.len());
+        for reason in rows.iter().map(|r| r.reason).collect::<std::collections::BTreeSet<_>>() {
+            println!("  {}: {reason}", rows.iter().filter(|r| r.reason == reason).count());
+        }
     }
 
     /// Uses the Defender installed on this PC, so only when asked for.
