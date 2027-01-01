@@ -1,0 +1,27 @@
+# Mosaic
+
+Mosaic is a small Windows app that shows what is filling your drive. It is written in Rust and runs without an installer or admin rights.
+
+I wanted a disk space viewer whose code I could check for myself, so this one is short and does only a few things. There's a folder tree next to a treemap, coloured by file type, and you can search by name or list the largest files and move things to the Recycle Bin. A Cleanup screen finds caches and old temporary files in your user profile.
+
+## Deleting
+
+**Cleanup deletes files permanently.** It only looks in a fixed list of folders, skips links and junctions, and leaves anything Windows won't let go of. Temporary files have to be more than a day old. Read the list before you confirm, and close your browser first if you're clearing its cache.
+
+Moving something to the Recycle Bin from the other screens is blocked for Windows, installed programs and whole user profiles.
+
+## Build it
+
+You need [Rust](https://rustup.rs) and the Visual Studio Build Tools with the C++ workload.
+
+```powershell
+cargo build --release
+```
+
+The app lands in `target\release\mosaic.exe`. If the link step fails with `LNK1104`, your folder path is probably too long for Windows, so set `CARGO_TARGET_DIR` to somewhere shorter.
+
+## Limits
+
+Sizes are file lengths, so a compressed file can look bigger than the space it takes. Cloud-only OneDrive files count as zero. Scanning reads one folder at a time across several threads, which is slower than tools that read the drive's file table directly.
+
+The app's own code makes no network calls. It is built on third-party Rust libraries (`eframe`, `rayon` and `windows-sys`, plus what they pull in), which I haven't reviewed.
