@@ -2,7 +2,7 @@
 
 Mosaic is a small Windows app that shows what is filling your drive. It is written in Rust and runs without an installer or admin rights.
 
-I wanted a disk space viewer whose code I could check for myself, so this one is short and does only a few things. There's a folder tree next to a treemap, coloured by file type, and you can search by name or list the largest files and move things to the Recycle Bin. A Cleanup screen finds caches and old temporary files in your user profile.
+I wanted a disk space viewer whose code I could check for myself, so this one is short and does only a few things. There's a folder tree next to a treemap, coloured by file type, and you can search by name or list the largest files and move things to the Recycle Bin. Drag down the list, or use Ctrl or Shift and click, to see what several items add up to. A Cleanup screen finds caches and old temporary files in your user profile.
 
 ![The Explore screen, with a folder tree on the left and a coloured treemap on the right](screenshots/explore.png)
 

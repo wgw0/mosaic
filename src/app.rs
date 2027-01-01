@@ -3,6 +3,7 @@
 use crate::cleanup::Cleanup;
 use crate::scan::{self, Node, Progress};
 use crate::security::Security;
+use crate::selection::{At, Selection};
 use crate::{system, threats, titlebar, treemap};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, FontId, Rect, RichText, Rounding, Sense, Stroke, Ui,
@@ -12,9 +13,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
-
-/// Child indices from the scanned root.
-type At = Vec<usize>;
 
 const ROW: f32 = 24.0;
 const LIMIT: usize = 500;
@@ -123,7 +121,7 @@ pub struct App {
     loaded: Option<Loaded>,
     tab: Tab,
     zoom: At,
-    selected: Option<At>,
+    selection: Selection,
     open: HashSet<At>,
     query: String,
     found: Vec<At>,
@@ -150,7 +148,7 @@ impl App {
             loaded: None,
             tab: Tab::Explore,
             zoom: Vec::new(),
-            selected: None,
+            selection: Selection::default(),
             open: HashSet::new(),
             query: String::new(),
             found: Vec::new(),
@@ -214,7 +212,7 @@ impl App {
     /// Indices shift after a scan or delete, so forget anything that holds them.
     fn reset_view(&mut self) {
         self.zoom.clear();
-        self.selected = None;
+        self.selection = Selection::default();
         self.confirm = None;
         self.open = HashSet::from([Vec::new()]);
         self.search();
@@ -238,11 +236,12 @@ impl App {
         self.found = hits.into_iter().map(|h| h.1).collect();
     }
 
-    fn select(&mut self, at: At) {
+    /// A click on the treemap: selects, and reveals it in the tree.
+    fn select(&mut self, at: At, ctrl: bool) {
         for n in 0..at.len() {
             self.open.insert(at[..n].to_vec());
         }
-        self.selected = Some(at);
+        self.selection.click(&[], &at, ctrl, false);
     }
 
     fn delete(&mut self, at: At) {
@@ -311,7 +310,7 @@ impl App {
     }
 
     fn bottom_bar(&mut self, ui: &mut Ui) {
-        let selected = self.selected.clone();
+        let selected = self.selection.single().cloned();
         let mut scan = None;
         ui.horizontal(|ui| {
             let Some(l) = &self.loaded else { return };
@@ -329,7 +328,20 @@ impl App {
                 l.errors
             ));
         });
+        let mut clear = false;
         ui.horizontal(|ui| {
+            let count = self.selection.picked.len();
+            if let (Some(l), true) = (&self.loaded, count > 1) {
+                let (bytes, files) = self.selection.total(&l.root);
+                ui.label(
+                    RichText::new(format!(
+                        "{count} selected: {} in {files} files",
+                        human(bytes)
+                    ))
+                    .strong(),
+                );
+                clear = ui.button("Clear").clicked();
+            }
             if let (Some(l), Some(at)) = (&self.loaded, &selected) {
                 if let Some(node) = l.root.get(at) {
                     let path = l.root.path(&l.path, at);
@@ -358,6 +370,9 @@ impl App {
                 }
             }
         });
+        if clear {
+            self.selection = Selection::default();
+        }
         if !self.message.is_empty() {
             ui.label(&self.message);
         }
@@ -418,14 +433,13 @@ impl App {
             rows
         };
         header(ui, if searching { "Matches" } else { "Name" });
-        let (toggle, pick) = list(ui, "tree", l, &rows, !searching, &self.open, &self.selected);
+        let toggle = list(ui, "tree", l, &rows, !searching, &self.open, &mut self.selection);
         if let Some(at) = toggle {
-            if !self.open.remove(&at) {
+            if self.open.remove(&at) {
+                self.selection.close(&at);
+            } else {
                 self.open.insert(at);
             }
-        }
-        if let Some(at) = pick {
-            self.select(at);
         }
     }
 
@@ -462,7 +476,8 @@ impl App {
                         self.zoom = next;
                     }
                 } else if response.clicked() {
-                    self.select(at);
+                    let ctrl = response.ctx.input(|i| i.modifiers.command);
+                    self.select(at, ctrl);
                 }
             }
         }
@@ -474,10 +489,7 @@ impl App {
     fn largest(&mut self, ui: &mut Ui) {
         let Some(l) = &self.loaded else { return };
         ui.label(format!("The {} largest files", l.largest.len()));
-        let (_, pick) = list(ui, "largest", l, &l.largest, false, &self.open, &self.selected);
-        if let Some(at) = pick {
-            self.select(at);
-        }
+        list(ui, "largest", l, &l.largest, false, &self.open, &mut self.selection);
     }
 
     fn types(&mut self, ui: &mut Ui) {
@@ -524,7 +536,8 @@ fn header(ui: &mut Ui, name: &str) {
     ui.painter().hline(r.x_range(), r.bottom(), Stroke::new(1.0_f32, Color32::from_gray(50)));
 }
 
-/// Draws only the rows on screen. Returns (folder to open or close, row picked).
+/// Draws only the rows on screen and handles selecting them.
+/// Returns a folder to open or close.
 fn list(
     ui: &mut Ui,
     id: &str,
@@ -532,23 +545,54 @@ fn list(
     rows: &[At],
     as_tree: bool,
     open: &HashSet<At>,
-    selected: &Option<At>,
-) -> (Option<At>, Option<At>) {
-    let (mut toggle, mut pick) = (None, None);
+    selection: &mut Selection,
+) -> Option<At> {
+    let mut toggle = None;
+    let (ctrl, shift, down, pointer) = ui.input(|i| {
+        (
+            i.modifiers.command,
+            i.modifiers.shift,
+            i.pointer.primary_down(),
+            i.pointer.interact_pos(),
+        )
+    });
+    if !down {
+        selection.dragging = false;
+    }
     egui::ScrollArea::vertical()
         .id_salt(id)
         .auto_shrink(false)
+        // Dragging selects here, so it must not scroll.
+        .drag_to_scroll(false)
         .show_rows(ui, ROW, rows.len(), |ui, range| {
+            // Dragging past the top or bottom scrolls the list.
+            if let (true, Some(p)) = (selection.dragging, pointer) {
+                let view = ui.clip_rect();
+                let past = (view.top() + ROW - p.y).max(0.0) - (p.y - view.bottom() + ROW).max(0.0);
+                if past != 0.0 {
+                    ui.scroll_with_delta(vec2(0.0, past.clamp(-ROW, ROW) * 0.5));
+                    ui.ctx().request_repaint();
+                }
+            }
             for at in &rows[range] {
                 let Some(node) = l.root.get(at) else { continue };
                 let parent = &at[..at.len().saturating_sub(1)];
                 let total = l.root.get(parent).map_or(1, |p| p.size).max(1);
                 let share = if at.is_empty() { 1.0 } else { node.size as f32 / total as f32 };
 
-                let (r, response) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+                let (r, response) = ui.allocate_exact_size(
+                    vec2(ui.available_width(), ROW),
+                    Sense::click_and_drag(),
+                );
+                if response.drag_started_by(egui::PointerButton::Primary) {
+                    selection.start_drag(at, ctrl);
+                }
+                // Rows are matched by height, so the drag may stray sideways.
+                if selection.dragging && pointer.is_some_and(|p| r.y_range().contains(p.y)) {
+                    selection.drag_to(rows, at);
+                }
                 let painter = ui.painter_at(r);
-                if selected.as_ref() == Some(at) {
+                if selection.picked.contains(at) {
                     painter.rect_filled(r, Rounding::ZERO, ui.visuals().selection.bg_fill);
                 }
                 let bar = Rect::from_min_size(r.min, vec2(r.width() * 0.5 * share, r.height()));
@@ -603,15 +647,15 @@ fn list(
                     if as_tree && node.dir && on_mark {
                         toggle = Some(at.clone());
                     } else {
-                        pick = Some(at.clone());
+                        selection.click(rows, at, ctrl, shift);
                     }
                 }
-                if as_tree && node.dir && response.double_clicked() {
+                if as_tree && node.dir && response.double_clicked() && !ctrl && !shift {
                     toggle = Some(at.clone());
                 }
             }
         });
-    (toggle, pick)
+    toggle
 }
 
 /// Draws the children of `node` into `area`, recursing while there is room.
@@ -717,5 +761,88 @@ impl eframe::App for App {
         self.confirm_window(ctx);
         self.cleanup.windows(ctx);
         titlebar::resize_edges(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{pos2, Event, Modifiers, PointerButton, RawInput};
+
+    /// Feeds real mouse events through the list, as the window would.
+    #[test]
+    fn dragging_and_ctrl_clicking_rows() {
+        let file = |n: &str| Node {
+            name: n.into(),
+            size: 10,
+            files: 1,
+            dir: false,
+            children: Vec::new(),
+        };
+        let l = Loaded {
+            path: "C:\\x".into(),
+            root: Node {
+                name: "x".into(),
+                size: 50,
+                files: 5,
+                dir: true,
+                children: ["a", "b", "c", "d", "e"].map(file).into(),
+            },
+            largest: Vec::new(),
+            types: [(0, 0); 9],
+            errors: 0,
+            seconds: 0.0,
+            space: None,
+        };
+        let rows: Vec<At> = (0..5).map(|i| vec![i]).collect();
+        let ctx = egui::Context::default();
+        let mut selection = Selection::default();
+        let mut time = 0.0;
+        let mut frame = |selection: &mut Selection, events: Vec<Event>, modifiers: Modifiers| {
+            time += 0.5;
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 400.0))),
+                time: Some(time),
+                modifiers,
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    list(ui, "t", &l, &rows, false, &HashSet::new(), selection);
+                });
+            });
+        };
+        // Middle of row `i`: panel margin, half a row, then row plus spacing.
+        let row = |i: usize| pos2(200.0, 8.0 + ROW / 2.0 + i as f32 * (ROW + 3.0));
+        let button = |i, pressed, modifiers| Event::PointerButton {
+            pos: row(i),
+            button: PointerButton::Primary,
+            pressed,
+            modifiers,
+        };
+        let none = Modifiers::NONE;
+        let picked = |s: &Selection| s.picked.iter().map(|a| a[0]).collect::<Vec<_>>();
+        frame(&mut selection, vec![], none);
+
+        frame(&mut selection, vec![Event::PointerMoved(row(1)), button(1, true, none)], none);
+        for i in [2, 3, 2, 3] {
+            frame(&mut selection, vec![Event::PointerMoved(row(i))], none);
+        }
+        frame(&mut selection, vec![button(3, false, none)], none);
+        frame(&mut selection, vec![], none);
+        assert_eq!(picked(&selection), [1, 2, 3]);
+
+        let ctrl = Modifiers::COMMAND;
+        for i in [0, 2] {
+            frame(&mut selection, vec![Event::PointerMoved(row(i)), button(i, true, ctrl)], ctrl);
+            frame(&mut selection, vec![button(i, false, ctrl)], ctrl);
+        }
+        assert_eq!(picked(&selection), [0, 1, 3]);
+        assert_eq!(selection.total(&l.root).0, 30);
+
+        frame(&mut selection, vec![Event::PointerMoved(row(4)), button(4, true, none)], none);
+        frame(&mut selection, vec![button(4, false, none)], none);
+        assert_eq!(picked(&selection), [4]);
     }
 }

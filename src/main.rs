@@ -5,6 +5,7 @@ mod clean;
 mod cleanup;
 mod scan;
 mod security;
+mod selection;
 mod system;
 mod threats;
 mod titlebar;
