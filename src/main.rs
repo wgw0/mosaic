@@ -22,7 +22,12 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0])
             .with_min_inner_size([900.0, 560.0])
-            .with_decorations(false),
+            .with_decorations(false)
+            .with_icon(egui::IconData {
+                rgba: include_bytes!("../assets/icon.rgba").to_vec(),
+                width: 256,
+                height: 256,
+            }),
         ..Default::default()
     };
     eframe::run_native(
