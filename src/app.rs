@@ -2,7 +2,8 @@
 
 use crate::cleanup::Cleanup;
 use crate::scan::{self, Node, Progress};
-use crate::{system, titlebar, treemap};
+use crate::security::Security;
+use crate::{system, threats, titlebar, treemap};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, FontId, Rect, RichText, Rounding, Sense, Stroke, Ui,
 };
@@ -67,6 +68,7 @@ enum Tab {
     Largest,
     Types,
     Cleanup,
+    Security,
 }
 
 struct Running {
@@ -128,6 +130,7 @@ pub struct App {
     confirm: Option<At>,
     message: String,
     cleanup: Cleanup,
+    security: Security,
 }
 
 impl App {
@@ -154,9 +157,12 @@ impl App {
             confirm: None,
             message: "Choose a drive or type a folder, then press Scan.".into(),
             cleanup: Cleanup::default(),
+            security: Security::default(),
         };
         if start.as_deref() == Some(Path::new("--cleanup")) {
             app.tab = Tab::Cleanup;
+        } else if start.as_deref() == Some(Path::new("--security")) {
+            app.tab = Tab::Security;
         } else if let Some(path) = start {
             app.input = path.display().to_string();
             app.start(cc.egui_ctx.clone());
@@ -266,6 +272,7 @@ impl App {
             (Tab::Largest, "Largest files"),
             (Tab::Types, "File types"),
             (Tab::Cleanup, "Cleanup"),
+            (Tab::Security, "Security"),
         ] {
             ui.selectable_value(&mut self.tab, tab, label);
         }
@@ -305,6 +312,7 @@ impl App {
 
     fn bottom_bar(&mut self, ui: &mut Ui) {
         let selected = self.selected.clone();
+        let mut scan = None;
         ui.horizontal(|ui| {
             let Some(l) = &self.loaded else { return };
             if let Some((used, total)) = l.space {
@@ -333,6 +341,19 @@ impl App {
                     } else if response.clicked() {
                         self.confirm = Some(at.clone());
                     }
+                    let idle = !self.security.busy();
+                    if ui
+                        .add_enabled(idle, egui::Button::new("Scan with Defender"))
+                        .clicked()
+                    {
+                        scan = Some(path.clone());
+                    }
+                    let warning = (!node.dir)
+                        .then(|| threats::disguised(&node.name.to_string_lossy()))
+                        .flatten();
+                    if let Some(warning) = warning {
+                        ui.label(RichText::new(warning).color(Color32::from_rgb(230, 180, 80)));
+                    }
                     ui.label(format!("{}  ({})", path.display(), human(node.size)));
                 }
             }
@@ -340,6 +361,10 @@ impl App {
         if !self.message.is_empty() {
             ui.label(&self.message);
         }
+        if let Some(path) = scan {
+            self.security.scan(&path, ui.ctx().clone());
+        }
+        self.security.status(ui);
     }
 
     fn confirm_window(&mut self, ctx: &egui::Context) {
@@ -656,19 +681,21 @@ fn label(painter: &egui::Painter, rect: Rect, node: &Node) {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll();
+        self.security.poll();
         if self.running.is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
         titlebar::show(ctx, |ui| self.tabs(ui));
         // Drive and folder controls mean nothing on the Cleanup screen.
-        if self.tab != Tab::Cleanup {
+        if !matches!(self.tab, Tab::Cleanup | Tab::Security) {
             egui::TopBottomPanel::top("top").show(ctx, |ui| self.top_bar(ui));
         }
         egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| {
-            if self.tab == Tab::Cleanup {
-                self.cleanup.footer(ui);
-            } else {
-                self.bottom_bar(ui);
+            match self.tab {
+                Tab::Cleanup => self.cleanup.footer(ui),
+                // Its results show on the screen itself.
+                Tab::Security => {}
+                _ => self.bottom_bar(ui),
             }
         });
         // No browsing or deleting while a new scan runs or a delete is waiting.
@@ -684,6 +711,7 @@ impl eframe::App for App {
                 Tab::Largest => self.largest(ui),
                 Tab::Types => self.types(ui),
                 Tab::Cleanup => self.cleanup.show(ui),
+                Tab::Security => self.security.show(ui),
             });
         });
         self.confirm_window(ctx);

@@ -4,7 +4,9 @@ mod app;
 mod clean;
 mod cleanup;
 mod scan;
+mod security;
 mod system;
+mod threats;
 mod titlebar;
 mod treemap;
 
@@ -17,7 +19,7 @@ fn main() -> eframe::Result {
         .build_global()
         .expect("thread pool");
 
-    // Optional argument: a folder to scan, or --cleanup to open on that screen.
+    // Optional argument: a folder to scan, or --cleanup or --security to open on that screen.
     let start = std::env::args_os().nth(1).map(std::path::PathBuf::from);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0])

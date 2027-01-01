@@ -16,6 +16,12 @@ Moving something to the Recycle Bin from the other screens is blocked for Window
 
 The folders and sizes in both screenshots are made up.
 
+## Security checks
+
+The Security screen looks through Downloads and your temporary folder for programs without a trusted signature, scripts, and names dressed up as documents such as `invoice.pdf.exe`. A flag means the file is worth checking. Plenty of harmless files will get one.
+
+Mosaic has no malware detection of its own. **Scan with Defender** asks Microsoft Defender to look at one file or folder and report what it finds without changing it, so you deal with any threat in Windows Security. A clean result doesn't prove a file is safe. If another antivirus has taken over from Defender, the scan may not run.
+
 ## Build it
 
 You need [Rust](https://rustup.rs) and the Visual Studio Build Tools with the C++ workload.
@@ -30,4 +36,4 @@ The app lands in `target\release\mosaic.exe`. If the link step fails with `LNK11
 
 Sizes are file lengths, so a compressed file can look bigger than the space it takes. Cloud-only OneDrive files count as zero. Scanning reads one folder at a time across several threads, which is slower than tools that read the drive's file table directly.
 
-The app's own code makes no network calls. It is built on third-party Rust libraries (`eframe`, `rayon` and `windows-sys`, plus what they pull in), which I haven't reviewed.
+The app's own code makes no network calls, though Defender may send samples to Microsoft if your Windows settings allow it. It is built on third-party Rust libraries (`eframe`, `rayon` and `windows-sys`, plus what they pull in), which I haven't reviewed.
