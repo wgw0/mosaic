@@ -42,7 +42,11 @@ pub fn targets(var: impl Fn(&str) -> Option<PathBuf>) -> Vec<Target> {
     let home = base("USERPROFILE");
     let under = |root: &Option<PathBuf>, paths: &[&str]| -> Vec<PathBuf> {
         root.iter()
-            .flat_map(|r| paths.iter().map(move |p| p.split('/').fold(r.clone(), |a, b| a.join(b))))
+            .flat_map(|r| {
+                paths
+                    .iter()
+                    .map(move |p| p.split('/').fold(r.clone(), |a, b| a.join(b)))
+            })
             .collect()
     };
     // Only cache folders inside each browser profile: no history or sign-ins.
@@ -192,7 +196,9 @@ fn walk(dir: &Path, target: &Target, delete: bool, counter: &Counter) {
         if counter.stop.load(Relaxed) {
             return;
         }
-        let Ok(kind) = entry.file_type() else { continue };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
         if kind.is_symlink() {
             continue;
         }
@@ -219,7 +225,9 @@ fn walk(dir: &Path, target: &Target, delete: bool, counter: &Counter) {
             counter.skipped.fetch_add(1, Relaxed);
             continue;
         }
-        counter.bytes.fetch_add(crate::scan::local_size(&meta), Relaxed);
+        counter
+            .bytes
+            .fetch_add(crate::scan::local_size(&meta), Relaxed);
         counter.files.fetch_add(1, Relaxed);
     }
 }
@@ -283,11 +291,17 @@ mod tests {
         fs::write(dir.join("new.tmp"), "x").unwrap();
         fs::write(dir.join("thumbcache_1.db"), "x").unwrap();
 
-        let recent = Target { min_age: DAY, ..target(dir.clone()) };
+        let recent = Target {
+            min_age: DAY,
+            ..target(dir.clone())
+        };
         run(&recent, true, &Counter::default());
         assert!(dir.join("new.tmp").exists());
 
-        let thumbs = Target { prefix: Some("thumbcache_"), ..target(dir.clone()) };
+        let thumbs = Target {
+            prefix: Some("thumbcache_"),
+            ..target(dir.clone())
+        };
         run(&thumbs, true, &Counter::default());
         assert!(dir.join("new.tmp").exists());
         assert!(!dir.join("thumbcache_1.db").exists());

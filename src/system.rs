@@ -86,9 +86,8 @@ pub fn drive_space(path: &Path) -> Option<(u64, u64)> {
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     let (mut free, mut total) = (0u64, 0u64);
     // SAFETY: terminated path and valid out pointers.
-    let ok = unsafe {
-        GetDiskFreeSpaceExW(wide.as_ptr(), std::ptr::null_mut(), &mut total, &mut free)
-    };
+    let ok =
+        unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), std::ptr::null_mut(), &mut total, &mut free) };
     (ok != 0).then(|| (total - free, total))
 }
 

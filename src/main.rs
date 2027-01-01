@@ -23,7 +23,8 @@ fn main() -> eframe::Result {
     // Optional argument: a folder to scan, or --cleanup or --security to open on that screen.
     let start = std::env::args_os().nth(1).map(std::path::PathBuf::from);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0])
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([900.0, 560.0])
             .with_decorations(false)
             .with_icon(egui::IconData {

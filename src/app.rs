@@ -195,12 +195,19 @@ impl App {
             let _ = send.send(root);
             ctx.request_repaint();
         });
-        self.running = Some(Running { progress, done, path, since: Instant::now() });
+        self.running = Some(Running {
+            progress,
+            done,
+            path,
+            since: Instant::now(),
+        });
     }
 
     fn poll(&mut self) {
         let Some(run) = &self.running else { return };
-        let Ok(root) = run.done.try_recv() else { return };
+        let Ok(root) = run.done.try_recv() else {
+            return;
+        };
         let run = self.running.take().unwrap();
         if run.progress.cancel.load(Relaxed) {
             self.message = "Scan cancelled.".into();
@@ -399,7 +406,9 @@ impl App {
     }
 
     fn confirm_window(&mut self, ctx: &egui::Context) {
-        let Some(at) = self.confirm.clone() else { return };
+        let Some(at) = self.confirm.clone() else {
+            return;
+        };
         let Some(l) = &self.loaded else { return };
         let Some(node) = l.root.get(&at) else { return };
         let text = format!(
@@ -471,10 +480,14 @@ impl App {
 
     fn map(&mut self, ui: &mut Ui) {
         let Some(l) = &self.loaded else { return };
-        let Some(node) = l.root.get(&self.zoom) else { return };
+        let Some(node) = l.root.get(&self.zoom) else {
+            return;
+        };
         let mut up = false;
         ui.horizontal(|ui| {
-            up = ui.add_enabled(!self.zoom.is_empty(), egui::Button::new("Up")).clicked();
+            up = ui
+                .add_enabled(!self.zoom.is_empty(), egui::Button::new("Up"))
+                .clicked();
             ui.label(l.root.path(&l.path, &self.zoom).display().to_string());
             ui.label(human(node.size));
         });
@@ -506,10 +519,22 @@ impl App {
         let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
         let pointer = response.hover_pos();
         let mut hit = None;
-        draw(&ui.painter_at(area), node, area, &mut self.zoom.clone(), 0, pointer, &mut hit);
+        draw(
+            &ui.painter_at(area),
+            node,
+            area,
+            &mut self.zoom.clone(),
+            0,
+            pointer,
+            &mut hit,
+        );
 
         if let Some((at, rect)) = hit {
-            ui.painter_at(area).rect_stroke(rect, Rounding::ZERO, Stroke::new(2.0_f32, Color32::WHITE));
+            ui.painter_at(area).rect_stroke(
+                rect,
+                Rounding::ZERO,
+                Stroke::new(2.0_f32, Color32::WHITE),
+            );
             if let Some(n) = l.root.get(&at) {
                 let tip = format!("{}\n{}", l.root.path(&l.path, &at).display(), human(n.size));
                 let response = response.on_hover_text_at_pointer(tip);
@@ -551,17 +576,24 @@ impl App {
         let Some(l) = &self.loaded else { return };
         let mut order: Vec<usize> = (0..TYPES.len()).collect();
         order.sort_by_key(|&i| std::cmp::Reverse(l.types[i].0));
-        egui::Grid::new("types").num_columns(4).spacing([24.0, 10.0]).show(ui, |ui| {
-            for i in order {
-                let (bytes, files) = l.types[i];
-                let share = bytes as f32 / l.root.size.max(1) as f32;
-                ui.label(RichText::new(TYPES[i].0).color(TYPES[i].1).strong());
-                ui.label(human(bytes));
-                ui.label(format!("{files} files"));
-                ui.add(egui::ProgressBar::new(share).desired_width(300.0).fill(TYPES[i].1));
-                ui.end_row();
-            }
-        });
+        egui::Grid::new("types")
+            .num_columns(4)
+            .spacing([24.0, 10.0])
+            .show(ui, |ui| {
+                for i in order {
+                    let (bytes, files) = l.types[i];
+                    let share = bytes as f32 / l.root.size.max(1) as f32;
+                    ui.label(RichText::new(TYPES[i].0).color(TYPES[i].1).strong());
+                    ui.label(human(bytes));
+                    ui.label(format!("{files} files"));
+                    ui.add(
+                        egui::ProgressBar::new(share)
+                            .desired_width(300.0)
+                            .fill(TYPES[i].1),
+                    );
+                    ui.end_row();
+                }
+            });
     }
 }
 
@@ -586,9 +618,14 @@ fn header(ui: &mut Ui, name: &str) {
         (r.right() - 72.0, Align2::RIGHT_CENTER, "Size"),
         (r.right() - 8.0, Align2::RIGHT_CENTER, "Share"),
     ] {
-        ui.painter().text(pos2(x, r.center().y), align, text, font.clone(), color);
+        ui.painter()
+            .text(pos2(x, r.center().y), align, text, font.clone(), color);
     }
-    ui.painter().hline(r.x_range(), r.bottom(), Stroke::new(1.0_f32, Color32::from_gray(50)));
+    ui.painter().hline(
+        r.x_range(),
+        r.bottom(),
+        Stroke::new(1.0_f32, Color32::from_gray(50)),
+    );
 }
 
 /// Draws only the rows on screen and handles selecting them.
@@ -625,98 +662,101 @@ fn list(
         let top = i as f32 * (ROW + ui.spacing().item_spacing.y);
         scroll = scroll.vertical_scroll_offset((top - ui.available_height() / 2.0).max(0.0));
     }
-    scroll
-        .show_rows(ui, ROW, rows.len(), |ui, range| {
-            // Dragging past the top or bottom scrolls the list.
-            if let (true, Some(p)) = (selection.dragging, pointer) {
-                let view = ui.clip_rect();
-                let past = (view.top() + ROW - p.y).max(0.0) - (p.y - view.bottom() + ROW).max(0.0);
-                if past != 0.0 {
-                    ui.scroll_with_delta(vec2(0.0, past.clamp(-ROW, ROW) * 0.5));
-                    ui.ctx().request_repaint();
-                }
+    scroll.show_rows(ui, ROW, rows.len(), |ui, range| {
+        // Dragging past the top or bottom scrolls the list.
+        if let (true, Some(p)) = (selection.dragging, pointer) {
+            let view = ui.clip_rect();
+            let past = (view.top() + ROW - p.y).max(0.0) - (p.y - view.bottom() + ROW).max(0.0);
+            if past != 0.0 {
+                ui.scroll_with_delta(vec2(0.0, past.clamp(-ROW, ROW) * 0.5));
+                ui.ctx().request_repaint();
             }
-            for at in &rows[range] {
-                let Some(node) = l.root.get(at) else { continue };
-                let parent = &at[..at.len().saturating_sub(1)];
-                let total = l.root.get(parent).map_or(1, |p| p.size).max(1);
-                let share = if at.is_empty() { 1.0 } else { node.size as f32 / total as f32 };
+        }
+        for at in &rows[range] {
+            let Some(node) = l.root.get(at) else { continue };
+            let parent = &at[..at.len().saturating_sub(1)];
+            let total = l.root.get(parent).map_or(1, |p| p.size).max(1);
+            let share = if at.is_empty() {
+                1.0
+            } else {
+                node.size as f32 / total as f32
+            };
 
-                let (r, response) = ui.allocate_exact_size(
-                    vec2(ui.available_width(), ROW),
-                    Sense::click_and_drag(),
-                );
-                if response.drag_started_by(egui::PointerButton::Primary) {
-                    selection.start_drag(at, ctrl);
-                }
-                // Rows are matched by height, so the drag may stray sideways.
-                if selection.dragging && pointer.is_some_and(|p| r.y_range().contains(p.y)) {
-                    selection.drag_to(rows, at);
-                }
-                let painter = ui.painter_at(r);
-                if selection.picked.contains(at) {
-                    painter.rect_filled(r, Rounding::ZERO, ui.visuals().selection.bg_fill);
-                }
-                let bar = Rect::from_min_size(r.min, vec2(r.width() * 0.5 * share, r.height()));
-                let tint = if node.dir {
-                    Color32::from_rgba_unmultiplied(46, 125, 209, 60)
-                } else {
-                    let c = TYPES[kind(Path::new(&node.name))].1;
-                    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 60)
-                };
-                painter.rect_filled(bar, Rounding::ZERO, tint);
+            let (r, response) =
+                ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click_and_drag());
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                selection.start_drag(at, ctrl);
+            }
+            // Rows are matched by height, so the drag may stray sideways.
+            if selection.dragging && pointer.is_some_and(|p| r.y_range().contains(p.y)) {
+                selection.drag_to(rows, at);
+            }
+            let painter = ui.painter_at(r);
+            if selection.picked.contains(at) {
+                painter.rect_filled(r, Rounding::ZERO, ui.visuals().selection.bg_fill);
+            }
+            let bar = Rect::from_min_size(r.min, vec2(r.width() * 0.5 * share, r.height()));
+            let tint = if node.dir {
+                Color32::from_rgba_unmultiplied(46, 125, 209, 60)
+            } else {
+                let c = TYPES[kind(Path::new(&node.name))].1;
+                Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 60)
+            };
+            painter.rect_filled(bar, Rounding::ZERO, tint);
 
-                let indent = if as_tree { at.len() as f32 * 16.0 } else { 0.0 };
-                let mark = match (as_tree && node.dir, open.contains(at)) {
-                    (true, true) => "⏷ ",
-                    (true, false) => "⏵ ",
-                    _ => "   ",
-                };
-                let name = if as_tree {
-                    node.name.to_string_lossy().into_owned()
-                } else {
-                    l.root.path(&l.path, at).display().to_string()
-                };
-                let text = ui.visuals().text_color();
-                let font = FontId::proportional(14.0);
-                let clip = Rect::from_min_max(r.min, pos2(r.right() - 150.0, r.bottom()));
-                painter.with_clip_rect(clip.intersect(painter.clip_rect())).text(
+            let indent = if as_tree { at.len() as f32 * 16.0 } else { 0.0 };
+            let mark = match (as_tree && node.dir, open.contains(at)) {
+                (true, true) => "⏷ ",
+                (true, false) => "⏵ ",
+                _ => "   ",
+            };
+            let name = if as_tree {
+                node.name.to_string_lossy().into_owned()
+            } else {
+                l.root.path(&l.path, at).display().to_string()
+            };
+            let text = ui.visuals().text_color();
+            let font = FontId::proportional(14.0);
+            let clip = Rect::from_min_max(r.min, pos2(r.right() - 150.0, r.bottom()));
+            painter
+                .with_clip_rect(clip.intersect(painter.clip_rect()))
+                .text(
                     pos2(r.left() + indent + 6.0, r.center().y),
                     Align2::LEFT_CENTER,
                     format!("{mark}{name}"),
                     font.clone(),
                     text,
                 );
-                painter.text(
-                    pos2(r.right() - 72.0, r.center().y),
-                    Align2::RIGHT_CENTER,
-                    human(node.size),
-                    font.clone(),
-                    text,
-                );
-                painter.text(
-                    pos2(r.right() - 8.0, r.center().y),
-                    Align2::RIGHT_CENTER,
-                    format!("{:.1}%", share * 100.0),
-                    font,
-                    text,
-                );
+            painter.text(
+                pos2(r.right() - 72.0, r.center().y),
+                Align2::RIGHT_CENTER,
+                human(node.size),
+                font.clone(),
+                text,
+            );
+            painter.text(
+                pos2(r.right() - 8.0, r.center().y),
+                Align2::RIGHT_CENTER,
+                format!("{:.1}%", share * 100.0),
+                font,
+                text,
+            );
 
-                if response.clicked() {
-                    let on_mark = response
-                        .interact_pointer_pos()
-                        .is_some_and(|p| p.x < r.left() + indent + 24.0);
-                    if as_tree && node.dir && on_mark {
-                        toggle = Some(at.clone());
-                    } else {
-                        selection.click(rows, at, ctrl, shift);
-                    }
-                }
-                if as_tree && node.dir && response.double_clicked() && !ctrl && !shift {
+            if response.clicked() {
+                let on_mark = response
+                    .interact_pointer_pos()
+                    .is_some_and(|p| p.x < r.left() + indent + 24.0);
+                if as_tree && node.dir && on_mark {
                     toggle = Some(at.clone());
+                } else {
+                    selection.click(rows, at, ctrl, shift);
                 }
             }
-        });
+            if as_tree && node.dir && response.double_clicked() && !ctrl && !shift {
+                toggle = Some(at.clone());
+            }
+        }
+    });
     toggle
 }
 
@@ -743,7 +783,13 @@ fn draw(
     all.push(node.size.saturating_sub(shown));
     let rects = treemap::layout(&all, area);
 
-    for (i, (child, rect)) in node.children.iter().zip(rects).take(sizes.len()).enumerate() {
+    for (i, (child, rect)) in node
+        .children
+        .iter()
+        .zip(rects)
+        .take(sizes.len())
+        .enumerate()
+    {
         at.push(i);
         if pointer.is_some_and(|p| rect.contains(p)) {
             *hit = Some((at.clone(), rect));
@@ -775,13 +821,15 @@ fn draw(
 }
 
 fn label(painter: &egui::Painter, rect: Rect, node: &Node) {
-    painter.with_clip_rect(rect.intersect(painter.clip_rect())).text(
-        rect.min + vec2(4.0, 2.0),
-        Align2::LEFT_TOP,
-        format!("{}  {}", node.name.to_string_lossy(), human(node.size)),
-        FontId::proportional(12.0),
-        Color32::WHITE,
-    );
+    painter
+        .with_clip_rect(rect.intersect(painter.clip_rect()))
+        .text(
+            rect.min + vec2(4.0, 2.0),
+            Align2::LEFT_TOP,
+            format!("{}  {}", node.name.to_string_lossy(), human(node.size)),
+            FontId::proportional(12.0),
+            Color32::WHITE,
+        );
 }
 
 impl eframe::App for App {
@@ -807,9 +855,11 @@ impl eframe::App for App {
         // No browsing or deleting while a new scan runs or a delete is waiting.
         let busy = self.confirm.is_some();
         if self.tab == Tab::Explore && self.loaded.is_some() {
-            egui::SidePanel::left("tree").default_width(460.0).show(ctx, |ui| {
-                ui.add_enabled_ui(!busy, |ui| self.tree(ui));
-            });
+            egui::SidePanel::left("tree")
+                .default_width(460.0)
+                .show(ctx, |ui| {
+                    ui.add_enabled_ui(!busy, |ui| self.tree(ui));
+                });
         }
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.add_enabled_ui(!busy, |ui| match self.tab {
@@ -881,7 +931,16 @@ mod tests {
             };
             let _ = ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    list(ui, "t", &l, &rows, false, &HashSet::new(), selection, reveal);
+                    list(
+                        ui,
+                        "t",
+                        &l,
+                        &rows,
+                        false,
+                        &HashSet::new(),
+                        selection,
+                        reveal,
+                    );
                 });
             });
         };
@@ -897,7 +956,11 @@ mod tests {
                 pressed,
                 modifiers: Modifiers::NONE,
             };
-            frame(&mut selection, vec![Event::PointerMoved(middle), click], None);
+            frame(
+                &mut selection,
+                vec![Event::PointerMoved(middle), click],
+                None,
+            );
         }
         let row = selection.single().expect("a row is there")[0];
         assert!((148..=152).contains(&row), "landed on {row}");
@@ -959,7 +1022,11 @@ mod tests {
         let picked = |s: &Selection| s.picked.iter().map(|a| a[0]).collect::<Vec<_>>();
         frame(&mut selection, vec![], none);
 
-        frame(&mut selection, vec![Event::PointerMoved(row(1)), button(1, true, none)], none);
+        frame(
+            &mut selection,
+            vec![Event::PointerMoved(row(1)), button(1, true, none)],
+            none,
+        );
         for i in [2, 3, 2, 3] {
             frame(&mut selection, vec![Event::PointerMoved(row(i))], none);
         }
@@ -969,13 +1036,21 @@ mod tests {
 
         let ctrl = Modifiers::COMMAND;
         for i in [0, 2] {
-            frame(&mut selection, vec![Event::PointerMoved(row(i)), button(i, true, ctrl)], ctrl);
+            frame(
+                &mut selection,
+                vec![Event::PointerMoved(row(i)), button(i, true, ctrl)],
+                ctrl,
+            );
             frame(&mut selection, vec![button(i, false, ctrl)], ctrl);
         }
         assert_eq!(picked(&selection), [0, 1, 3]);
         assert_eq!(selection.total(&l.root).0, 30);
 
-        frame(&mut selection, vec![Event::PointerMoved(row(4)), button(4, true, none)], none);
+        frame(
+            &mut selection,
+            vec![Event::PointerMoved(row(4)), button(4, true, none)],
+            none,
+        );
         frame(&mut selection, vec![button(4, false, none)], none);
         assert_eq!(picked(&selection), [4]);
     }

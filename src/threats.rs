@@ -6,8 +6,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const RUNNABLE: &[&str] = &[
-    "exe", "scr", "com", "msi", "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "wsf", "hta", "jar",
-    "lnk", "pif",
+    "exe", "scr", "com", "msi", "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "wsf", "hta",
+    "jar", "lnk", "pif",
 ];
 /// Programs Windows can carry a signature inside.
 const SIGNABLE: &[&str] = &["exe", "scr", "com", "msi"];
@@ -152,7 +152,9 @@ fn walk(dir: &Path, depth: usize, flags: &mut Vec<Flag>) {
         if flags.len() >= MAX_FOUND {
             return;
         }
-        let Ok(kind) = entry.file_type() else { continue };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
         if kind.is_symlink() {
             continue;
         }
@@ -219,8 +221,8 @@ fn defender_exe() -> Option<PathBuf> {
             .max()
     });
     updated.or_else(|| {
-        let p = PathBuf::from(std::env::var_os("ProgramFiles")?)
-            .join("Windows Defender/MpCmdRun.exe");
+        let p =
+            PathBuf::from(std::env::var_os("ProgramFiles")?).join("Windows Defender/MpCmdRun.exe");
         p.is_file().then_some(p)
     })
 }
@@ -255,10 +257,20 @@ mod tests {
 
     #[test]
     fn spots_disguised_names() {
-        for n in ["invoice.pdf.exe", "photo.JPG .scr", "a\u{202e}fdp.exe", "a.txt          .exe"] {
+        for n in [
+            "invoice.pdf.exe",
+            "photo.JPG .scr",
+            "a\u{202e}fdp.exe",
+            "a.txt          .exe",
+        ] {
             assert!(disguised(n).is_some(), "{n:?}");
         }
-        for n in ["setup.exe", "report.pdf", "my.app.v1.2.exe", "notes.exe.txt"] {
+        for n in [
+            "setup.exe",
+            "report.pdf",
+            "my.app.v1.2.exe",
+            "notes.exe.txt",
+        ] {
             assert!(disguised(n).is_none(), "{n:?}");
         }
     }
@@ -266,8 +278,14 @@ mod tests {
     #[test]
     fn reads_defender_results() {
         assert_eq!(verdict(Some(0), "found no threats."), Verdict::Clean);
-        assert_eq!(verdict(Some(2), "<===LIST OF DETECTED THREATS===>"), Verdict::Threat);
-        assert_eq!(verdict(Some(2), "CmdTool: Failed with hr = 0x80508023"), Verdict::Failed);
+        assert_eq!(
+            verdict(Some(2), "<===LIST OF DETECTED THREATS===>"),
+            Verdict::Threat
+        );
+        assert_eq!(
+            verdict(Some(2), "CmdTool: Failed with hr = 0x80508023"),
+            Verdict::Failed
+        );
         assert_eq!(verdict(None, ""), Verdict::Failed);
     }
 
@@ -283,7 +301,12 @@ mod tests {
     fn merges_identical_files_and_ignores_plain_js() {
         let dir = std::env::temp_dir().join(format!("mosaic-merge-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        for (name, text) in [("a.bat", "same"), ("b.bat", "same"), ("c.bat", "diff"), ("d.js", "x")] {
+        for (name, text) in [
+            ("a.bat", "same"),
+            ("b.bat", "same"),
+            ("c.bat", "diff"),
+            ("d.js", "x"),
+        ] {
             fs::write(dir.join(name), text).unwrap();
         }
         let rows = check(std::slice::from_ref(&dir));
@@ -303,8 +326,15 @@ mod tests {
         ]);
         let copies: usize = rows.iter().map(|r| r.copies.len()).sum();
         println!("{} rows, {copies} identical copies merged", rows.len());
-        for reason in rows.iter().map(|r| r.reason).collect::<std::collections::BTreeSet<_>>() {
-            println!("  {}: {reason}", rows.iter().filter(|r| r.reason == reason).count());
+        for reason in rows
+            .iter()
+            .map(|r| r.reason)
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            println!(
+                "  {}: {reason}",
+                rows.iter().filter(|r| r.reason == reason).count()
+            );
         }
     }
 
@@ -317,6 +347,9 @@ mod tests {
         let (result, output) = defender_scan(&file);
         fs::remove_file(&file).unwrap();
         assert_eq!(result, Verdict::Clean, "{output}");
-        assert!(signed(&defender_exe().unwrap()), "Microsoft signs its own program");
+        assert!(
+            signed(&defender_exe().unwrap()),
+            "Microsoft signs its own program"
+        );
     }
 }

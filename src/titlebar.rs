@@ -55,7 +55,11 @@ pub fn show(ctx: &egui::Context, contents: impl FnOnce(&mut Ui)) {
 }
 
 fn window_button(ui: &mut Ui, rect: Rect, button: Button) {
-    let response = ui.interact(rect, Id::new(("window-button", button as u8)), Sense::click());
+    let response = ui.interact(
+        rect,
+        Id::new(("window-button", button as u8)),
+        Sense::click(),
+    );
     let ctx = ui.ctx().clone();
     let mut color = Color32::from_gray(200);
     if response.hovered() {

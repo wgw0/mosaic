@@ -81,7 +81,12 @@ impl Cleanup {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut jobs = Vec::new();
         let mut work = Vec::new();
-        for (i, item) in self.items.iter().filter(|i| i.marked && i.files > 0).enumerate() {
+        for (i, item) in self
+            .items
+            .iter()
+            .filter(|i| i.marked && i.files > 0)
+            .enumerate()
+        {
             let done = Arc::new(Counter::default());
             jobs.push(Job {
                 name: item.target.name,
@@ -115,7 +120,12 @@ impl Cleanup {
             drop(send);
             ctx.request_repaint();
         });
-        self.cleaning = Some(Cleaning { jobs, current, at: 0, stop });
+        self.cleaning = Some(Cleaning {
+            jobs,
+            current,
+            at: 0,
+            stop,
+        });
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
@@ -212,8 +222,8 @@ impl Cleanup {
             ui.label(format!("{count} marked, {}", human(bytes)));
             ui.label("Deleted permanently, not moved to the Recycle Bin.");
             let idle = self.measuring.is_none() && self.cleaning.is_none();
-            let button = egui::Button::new("Clean marked items...")
-                .fill(Color32::from_rgb(160, 52, 58));
+            let button =
+                egui::Button::new("Clean marked items...").fill(Color32::from_rgb(160, 52, 58));
             if ui.add_enabled(idle && count > 0, button).clicked() {
                 self.confirming = true;
             }
@@ -276,7 +286,11 @@ impl Cleanup {
                     rect.right_bottom(),
                 );
                 painter.rect_filled(fill, Rounding::ZERO, job.color);
-                painter.rect_stroke(rect, Rounding::ZERO, Stroke::new(1.0_f32, Color32::from_gray(60)));
+                painter.rect_stroke(
+                    rect,
+                    Rounding::ZERO,
+                    Stroke::new(1.0_f32, Color32::from_gray(60)),
+                );
                 painter.with_clip_rect(rect).text(
                     rect.min + vec2(6.0, 4.0),
                     Align2::LEFT_TOP,
@@ -290,7 +304,11 @@ impl Cleanup {
             let freed: u64 = c.jobs.iter().map(|j| j.done.bytes.load(Relaxed)).sum();
             let files: u64 = c.jobs.iter().map(|j| j.done.files.load(Relaxed)).sum();
             let share = (freed as f32 / total.max(1) as f32).min(1.0);
-            ui.add(egui::ProgressBar::new(share).show_percentage().desired_width(520.0));
+            ui.add(
+                egui::ProgressBar::new(share)
+                    .show_percentage()
+                    .desired_width(520.0),
+            );
             ui.label(format!("{files} files removed, {} freed", human(freed)));
             if ui.button("Stop").clicked() {
                 c.stop.store(true, Relaxed);
