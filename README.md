@@ -1,4 +1,4 @@
-# Mosaic
+# <img src="assets/icon.png" width="32" height="32" alt=""> - Mosaic
 
 Mosaic is a small Windows app that shows what is filling your drive. It is written in Rust and runs without an installer or admin rights.
 
