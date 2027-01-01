@@ -5,14 +5,14 @@ use crate::kinds::{human, TYPES};
 use crate::list::{header, visible, Action, List};
 use crate::loaded::{Loaded, Search};
 use crate::recycling::{self, Outcome, Recycler};
-use crate::scan::{self, Progress};
+use crate::scan::{self, Node, Progress};
 use crate::security::Security;
 use crate::selection::{At, Selection};
 use crate::task::Task;
 use crate::{map, system, threats, titlebar};
 use eframe::egui::{
-    self, vec2, Align2, Color32, CornerRadius, Key, Rect, RichText, Role, Sense, Stroke,
-    StrokeKind, Ui, ViewportCommand, WidgetInfo,
+    self, vec2, Align2, Color32, CornerRadius, Key, RichText, Role, Sense, Stroke, StrokeKind, Ui,
+    ViewportCommand, WidgetInfo,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -519,10 +519,11 @@ impl App {
             WidgetInfo::labeled(Role::Image, ui.is_enabled(), text)
         });
         let painter = ui.painter_at(area);
-        let (pointer, mut hit) = (response.hover_pos(), None::<(At, Rect)>);
-        let mut at = self.zoom.clone();
-        map::draw(&painter, node, area, &mut at, 0, pointer, &mut hit);
+        let hit = map::draw(&painter, node, &self.zoom, area, response.hover_pos());
 
+        if up {
+            self.zoom = zoom_out(&l.root, &self.zoom);
+        }
         if let Some((at, rect)) = hit {
             let outline = Stroke::new(2.0_f32, Color32::WHITE);
             painter.rect_stroke(rect, CornerRadius::ZERO, outline, StrokeKind::Inside);
@@ -530,11 +531,7 @@ impl App {
                 let tip = format!("{}\n{}", l.path_of(&at).display(), human(n.size));
                 let response = response.on_hover_text_at_pointer(tip);
                 if response.double_clicked() {
-                    // Zoom one level towards what was clicked.
-                    let next = at[..(self.zoom.len() + 1).min(at.len())].to_vec();
-                    if l.root.get(&next).is_some_and(|n| n.dir) {
-                        self.zoom = next;
-                    }
+                    self.zoom = zoom_in(&l.root, &self.zoom, &at);
                 } else if response.clicked() {
                     let ctrl = ui.input(|i| i.modifiers.command);
                     self.select(at, ctrl);
@@ -542,9 +539,6 @@ impl App {
                     ui.ctx().request_repaint();
                 }
             }
-        }
-        if up {
-            self.zoom.pop();
         }
     }
 
@@ -636,6 +630,37 @@ impl App {
         self.cleanup.windows(ctx);
         titlebar::resize_edges(ctx);
     }
+}
+
+/// One step from `zoom` towards `at`, passing through folders the map shows as one.
+fn zoom_in(root: &Node, zoom: &At, at: &At) -> At {
+    let mut next = zoom.clone();
+    while let Some(&i) = at.get(next.len()) {
+        next.push(i);
+        match root.get(&next) {
+            Some(n) if n.dir && map::only_folder(n).is_some() => {}
+            Some(n) if n.dir => return next,
+            _ => {
+                next.pop();
+                break;
+            }
+        }
+    }
+    next
+}
+
+/// Back out to where `zoom_in` would have come from.
+fn zoom_out(root: &Node, zoom: &At) -> At {
+    let mut next = zoom.clone();
+    while next.pop().is_some() {
+        if root
+            .get(&next)
+            .is_some_and(|n| map::only_folder(n).is_none())
+        {
+            break;
+        }
+    }
+    next
 }
 
 impl eframe::App for App {
@@ -765,8 +790,8 @@ mod tests {
         assert!(app.message.contains("the folder that was scanned"));
 
         // As if the scan had been of the whole drive.
-        let windows = crate::scan::Node::file("Windows", 1);
-        let root = crate::scan::Node::folder("C:\\", vec![windows]);
+        let windows = Node::file("Windows", 1);
+        let root = Node::folder("C:\\", vec![windows]);
         app.loaded = Some(Loaded::new("C:\\".into(), root, 0));
         app.delete(screen.context(), &[vec![0]]);
         assert!(app.recycling.is_none());
@@ -775,6 +800,22 @@ mod tests {
             "{}",
             app.message
         );
+    }
+
+    #[test]
+    fn zooming_passes_through_folders_shown_as_one() {
+        let pair = vec![Node::file("x", 5), Node::file("y", 4)];
+        let chain = Node::folder("a", vec![Node::folder("b", vec![Node::folder("c", pair)])]);
+        let root = Node::folder("root", vec![chain, Node::file("z", 3)]);
+        let (file, inside) = (vec![0, 0, 0, 1], vec![0, 0, 0]);
+        assert_eq!(zoom_in(&root, &vec![], &file), inside);
+        assert_eq!(
+            zoom_in(&root, &inside, &file),
+            inside,
+            "a file is not zoomed into"
+        );
+        assert_eq!(zoom_in(&root, &vec![], &vec![1]), Vec::<usize>::new());
+        assert_eq!(zoom_out(&root, &inside), Vec::<usize>::new());
     }
 
     #[test]
