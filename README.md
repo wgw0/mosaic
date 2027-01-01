@@ -4,11 +4,17 @@ Mosaic is a small Windows app that shows what is filling your drive. It is writt
 
 I wanted a disk space viewer whose code I could check for myself, so this one is short and does only a few things. There's a folder tree next to a treemap, coloured by file type, and you can search by name or list the largest files and move things to the Recycle Bin. A Cleanup screen finds caches and old temporary files in your user profile.
 
+![The Explore screen, with a folder tree on the left and a coloured treemap on the right](screenshots/explore.png)
+
 ## Deleting
 
 **Cleanup deletes files permanently.** It only looks in a fixed list of folders, skips links and junctions, and leaves anything Windows won't let go of. Temporary files have to be more than a day old. Read the list before you confirm, and close your browser first if you're clearing its cache.
 
 Moving something to the Recycle Bin from the other screens is blocked for Windows, installed programs and whole user profiles.
+
+![The Cleanup screen, listing caches and temporary files with their sizes](screenshots/cleanup.png)
+
+The folders and sizes in both screenshots are made up.
 
 ## Build it
 
