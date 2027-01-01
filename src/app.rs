@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 const ROW: f32 = 24.0;
 const LIMIT: usize = 500;
-const TYPES: [(&str, Color32); 9] = [
+const TYPES: [(&str, Color32); 11] = [
     ("Programs", Color32::from_rgb(46, 125, 209)),
     ("Video", Color32::from_rgb(201, 82, 72)),
     ("Images", Color32::from_rgb(200, 102, 160)),
@@ -25,6 +25,8 @@ const TYPES: [(&str, Color32); 9] = [
     ("Documents", Color32::from_rgb(140, 170, 52)),
     ("Code", Color32::from_rgb(204, 160, 92)),
     ("Data", Color32::from_rgb(38, 158, 128)),
+    ("Games", Color32::from_rgb(230, 126, 34)),
+    ("System", Color32::from_rgb(156, 106, 82)),
     ("Other", Color32::from_rgb(96, 106, 118)),
 ];
 
@@ -34,15 +36,22 @@ fn kind(name: &Path) -> usize {
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
     match ext.as_str() {
-        "exe" | "dll" | "msi" | "sys" | "msix" | "appx" => 0,
+        "exe" | "dll" | "msi" | "msix" | "appx" | "jar" | "lib" | "pyd" | "pdb" => 0,
         "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" => 1,
         "jpg" | "jpeg" | "png" | "gif" | "webp" | "heic" | "raw" | "psd" | "bmp" => 2,
         "mp3" | "flac" | "wav" | "m4a" | "ogg" | "aac" => 3,
-        "zip" | "7z" | "rar" | "gz" | "tar" | "iso" | "cab" | "vhdx" => 4,
-        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "md" => 5,
+        "zip" | "7z" | "rar" | "gz" | "tar" | "iso" | "cab" | "vhdx" | "vsix" | "nupkg" => 4,
+        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "md" | "mbox" => 5,
         "rs" | "cs" | "c" | "cpp" | "h" | "js" | "ts" | "py" | "java" | "html" | "css" => 6,
-        "dat" | "db" | "sqlite" | "bin" | "pak" | "json" | "xml" | "log" => 7,
-        _ => 8,
+        "dat" | "db" | "sqlite" | "bin" | "json" | "jsonl" | "ldb" | "xml" | "log" => 7,
+        // Game data packs: Unreal, Source, Unity, Arma, Riot and Minecraft among them.
+        "pak" | "ucas" | "utoc" | "vpk" | "arc" | "pbo" | "client" | "tfc" | "gma" => 8,
+        "upk" | "wad" | "ewem" | "wem" | "bnk" | "bundle" | "assets" | "mca" => 8,
+        "forge" | "rpf" => 8,
+        "sys" => 9,
+        // Call of Duty splits its data into .vfs0, .vfs1 and so on.
+        v if v.starts_with("vfs") => 8,
+        _ => 10,
     }
 }
 
@@ -80,7 +89,7 @@ struct Loaded {
     path: PathBuf,
     root: Node,
     largest: Vec<At>,
-    types: [(u64, u64); 9],
+    types: [(u64, u64); TYPES.len()],
     errors: u64,
     seconds: f32,
     space: Option<(u64, u64)>,
@@ -89,7 +98,7 @@ struct Loaded {
 impl Loaded {
     fn index(&mut self) {
         let mut files: Vec<(u64, At)> = Vec::new();
-        let mut types = [(0, 0); 9];
+        let mut types = [(0, 0); TYPES.len()];
         walk(&self.root, &mut Vec::new(), &mut |n, at| {
             if !n.dir {
                 let t = &mut types[kind(Path::new(&n.name))];
@@ -198,7 +207,7 @@ impl App {
             path: run.path,
             root,
             largest: Vec::new(),
-            types: [(0, 0); 9],
+            types: [(0, 0); TYPES.len()],
             errors: run.progress.errors.load(Relaxed),
             seconds: run.since.elapsed().as_secs_f32(),
             space: None,
@@ -769,6 +778,16 @@ mod tests {
     use super::*;
     use egui::{pos2, Event, Modifiers, PointerButton, RawInput};
 
+    #[test]
+    fn names_the_kind_of_common_files() {
+        let of = |n: &str| TYPES[kind(Path::new(n))].0;
+        assert_eq!(of("pakchunk10-Windows.ucas"), "Games");
+        assert_eq!(of("data.VFS3"), "Games");
+        assert_eq!(of("pagefile.sys"), "System");
+        assert_eq!(of("app.jar"), "Programs");
+        assert_eq!(of("mystery"), "Other");
+    }
+
     /// Feeds real mouse events through the list, as the window would.
     #[test]
     fn dragging_and_ctrl_clicking_rows() {
@@ -789,7 +808,7 @@ mod tests {
                 children: ["a", "b", "c", "d", "e"].map(file).into(),
             },
             largest: Vec::new(),
-            types: [(0, 0); 9],
+            types: [(0, 0); TYPES.len()],
             errors: 0,
             seconds: 0.0,
             space: None,
