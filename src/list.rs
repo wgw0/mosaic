@@ -6,8 +6,10 @@ use crate::loaded::Loaded;
 use crate::scan::Node;
 use crate::selection::{At, Selection};
 use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, EventFilter, FontId, Key, Modifiers, Rect, Rounding, Sense,
-    Stroke, Ui, WidgetInfo, WidgetType,
+    self,
+    containers::scroll_area::{DragScroll, ScrollSource},
+    pos2, vec2, Align2, Color32, CornerRadius, EventFilter, FontId, Key, Modifiers, Pos2, Rect,
+    Role, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo,
 };
 use std::collections::HashSet;
 use std::path::Path;
@@ -102,7 +104,7 @@ impl List<'_> {
             let current = selection.cursor.as_ref();
             let row = current.and_then(|at| Some(self.describe(at, self.loaded.root.get(at)?)));
             let text = row.unwrap_or("Files. Use the arrow keys to choose one.".into());
-            WidgetInfo::labeled(WidgetType::Other, ui.is_enabled(), text)
+            WidgetInfo::labeled(Role::ListBox, ui.is_enabled(), text)
         });
         let mut scroll_to = None;
         if keys.has_focus() {
@@ -115,14 +117,18 @@ impl List<'_> {
             let page = (area.height() / ROW) as usize;
             (action, scroll_to) = self.keyboard(ui, selection, page);
             let outline = Stroke::new(1.0_f32, Color32::from_rgb(90, 150, 210));
-            ui.painter().rect_stroke(area, Rounding::ZERO, outline);
+            ui.painter()
+                .rect_stroke(area, CornerRadius::ZERO, outline, StrokeKind::Inside);
         }
 
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt(self.id)
             .auto_shrink(false)
             // Dragging selects here, so it must not scroll.
-            .drag_to_scroll(false);
+            .scroll_source(ScrollSource {
+                drag: DragScroll::Never,
+                ..Default::default()
+            });
         let step = ROW + ui.spacing().item_spacing.y;
         let revealed = |at| self.rows.iter().position(|r| r == at);
         if let Some(i) = self.reveal.and_then(revealed) {
@@ -150,10 +156,7 @@ impl List<'_> {
                 let Some(node) = self.loaded.root.get(at) else {
                     continue;
                 };
-                let sense = Sense {
-                    focusable: false,
-                    ..Sense::click_and_drag()
-                };
+                let sense = Sense::CLICK | Sense::DRAG;
                 let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), sense);
                 if response.drag_started_by(egui::PointerButton::Primary) {
                     selection.start_drag(at, ctrl);
@@ -165,7 +168,7 @@ impl List<'_> {
                 let picked = selection.picked.contains(at);
                 response.widget_info(|| {
                     let text = self.describe(at, node);
-                    WidgetInfo::selected(WidgetType::SelectableLabel, ui.is_enabled(), picked, text)
+                    WidgetInfo::selected(Role::ListBoxOption, ui.is_enabled(), picked, text)
                 });
                 self.draw_row(ui, r, at, node, picked);
 
@@ -292,7 +295,7 @@ impl List<'_> {
     fn draw_row(&self, ui: &Ui, r: Rect, at: &At, node: &Node, picked: bool) {
         let painter = ui.painter_at(r);
         if picked {
-            painter.rect_filled(r, Rounding::ZERO, ui.visuals().selection.bg_fill);
+            painter.rect_filled(r, CornerRadius::ZERO, ui.visuals().selection.bg_fill);
         }
         let share = self.share(at, node);
         let bar = Rect::from_min_size(r.min, vec2(r.width() * 0.5 * share, r.height()));
@@ -300,23 +303,25 @@ impl List<'_> {
             true => Color32::from_rgb(46, 125, 209),
             false => TYPES[kind(Path::new(&node.name))].1,
         };
-        let tint = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 60);
-        painter.rect_filled(bar, Rounding::ZERO, tint);
+        let tint = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 150);
+        painter.rect_filled(bar, CornerRadius::ZERO, tint);
 
-        let mark = match (self.is_branch(at), self.is_open(at)) {
-            (true, true) => "⏷ ",
-            (true, false) => "⏵ ",
-            _ => "   ",
-        };
         let text = ui.visuals().text_color();
         let font = FontId::proportional(14.0);
         let y = r.center().y;
+        let mut left = r.left() + self.indent(at) + 10.0;
+        if self.open.is_some() {
+            if node.dir {
+                draw_arrow(&painter, pos2(left + 2.0, y), self.is_open(at), text);
+            }
+            left += 12.0;
+        }
         let clip = Rect::from_min_max(r.min, pos2(r.right() - 150.0, r.bottom()));
         let clipped = painter.with_clip_rect(clip.intersect(painter.clip_rect()));
         clipped.text(
-            pos2(r.left() + self.indent(at) + 6.0, y),
+            pos2(left, y),
             Align2::LEFT_CENTER,
-            format!("{mark}{}", self.name(at, node)),
+            self.name(at, node),
             font.clone(),
             text,
         );
@@ -327,6 +332,17 @@ impl List<'_> {
             painter.text(pos2(x, y), Align2::RIGHT_CENTER, words, font.clone(), text);
         }
     }
+}
+
+/// Points down for an open folder and right for a closed one. Drawn as a shape so
+/// no icon font is needed.
+fn draw_arrow(painter: &egui::Painter, middle: Pos2, open: bool, color: Color32) {
+    let corners = match open {
+        true => [vec2(-5.0, -3.0), vec2(5.0, -3.0), vec2(0.0, 4.0)],
+        false => [vec2(-3.0, -5.0), vec2(4.0, 0.0), vec2(-3.0, 5.0)],
+    };
+    let points = corners.map(|c| middle + c).to_vec();
+    painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
 }
 
 #[cfg(test)]
@@ -387,8 +403,8 @@ mod tests {
             let rows = self.rows();
             let reveal = self.reveal.take();
             let mut action = None;
-            screen.frame(|ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            screen.frame(|ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let list = List {
                         id: "t",
                         loaded: &self.loaded,

@@ -6,7 +6,7 @@ use crate::system;
 use crate::task::Task;
 use crate::treemap;
 use eframe::egui::{
-    self, vec2, Align2, Color32, FontId, Rect, RichText, Rounding, Sense, Stroke, Ui,
+    self, vec2, Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, Ui,
 };
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
@@ -328,16 +328,17 @@ impl Cleanup {
                 let rect = rect.shrink(1.0);
                 let freed = job.done.bytes.load(Relaxed);
                 let left = 1.0 - (freed as f32 / job.bytes.max(1) as f32).min(1.0);
-                painter.rect_filled(rect, Rounding::ZERO, Color32::from_rgb(10, 14, 20));
+                painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_rgb(10, 14, 20));
                 let fill = Rect::from_min_max(
                     rect.left_bottom() - vec2(0.0, rect.height() * left),
                     rect.right_bottom(),
                 );
-                painter.rect_filled(fill, Rounding::ZERO, job.color);
+                painter.rect_filled(fill, CornerRadius::ZERO, job.color);
                 painter.rect_stroke(
                     rect,
-                    Rounding::ZERO,
+                    CornerRadius::ZERO,
                     Stroke::new(1.0_f32, Color32::from_gray(60)),
+                    egui::StrokeKind::Inside,
                 );
                 painter.with_clip_rect(rect).text(
                     rect.min + vec2(6.0, 4.0),
@@ -400,10 +401,10 @@ mod tests {
     }
 
     fn frame(screen: &mut Screen, cleanup: &mut Cleanup) {
-        screen.frame(|ctx| {
-            egui::TopBottomPanel::bottom("footer").show(ctx, |ui| cleanup.footer(ui));
-            egui::CentralPanel::default().show(ctx, |ui| cleanup.show(ui));
-            cleanup.windows(ctx);
+        screen.frame(|ui| {
+            egui::Panel::bottom("footer").show(ui, |ui| cleanup.footer(ui));
+            egui::CentralPanel::default().show(ui, |ui| cleanup.show(ui));
+            cleanup.windows(ui.ctx());
         });
     }
 

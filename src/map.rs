@@ -4,7 +4,7 @@ use crate::kinds::{human, kind, TYPES};
 use crate::scan::Node;
 use crate::selection::At;
 use crate::treemap;
-use eframe::egui::{self, vec2, Align2, Color32, FontId, Pos2, Rect, Rounding};
+use eframe::egui::{self, vec2, Align2, Color32, CornerRadius, FontId, Pos2, Rect};
 use std::path::Path;
 
 /// Draws the children of `node` into `area`, recursing while there is room.
@@ -47,7 +47,7 @@ pub fn draw(
             let titled = inner.width() > 60.0 && inner.height() > 34.0 && depth < 3;
             if child.dir {
                 let shade = 30 + (depth as u8).min(6) * 7;
-                painter.rect_filled(inner, Rounding::ZERO, Color32::from_gray(shade));
+                painter.rect_filled(inner, CornerRadius::ZERO, Color32::from_gray(shade));
                 let mut body = inner.shrink(2.0);
                 if titled {
                     label(painter, inner, child);
@@ -58,7 +58,7 @@ pub fn draw(
                 }
             } else {
                 let color = TYPES[kind(Path::new(&child.name))].1;
-                painter.rect_filled(inner, Rounding::ZERO, color);
+                painter.rect_filled(inner, CornerRadius::ZERO, color);
                 if inner.width() > 70.0 && inner.height() > 34.0 {
                     label(painter, inner, child);
                 }

@@ -11,8 +11,8 @@ use crate::selection::{At, Selection};
 use crate::task::Task;
 use crate::{map, system, threats, titlebar};
 use eframe::egui::{
-    self, vec2, Align2, Color32, Key, Rect, RichText, Rounding, Sense, Stroke, Ui, ViewportCommand,
-    WidgetInfo, WidgetType,
+    self, vec2, Align2, Color32, CornerRadius, Key, Rect, RichText, Role, Sense, Stroke,
+    StrokeKind, Ui, ViewportCommand, WidgetInfo,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -489,7 +489,8 @@ impl App {
         });
         ui.horizontal_wrapped(|ui| {
             for (name, color) in TYPES {
-                ui.label(RichText::new("■").color(color));
+                let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                ui.painter().rect_filled(r, CornerRadius::ZERO, color);
                 ui.label(name);
             }
         });
@@ -515,7 +516,7 @@ impl App {
         let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
         response.widget_info(|| {
             let text = format!("Map of {here}. The list beside it has the same files.");
-            WidgetInfo::labeled(WidgetType::Other, ui.is_enabled(), text)
+            WidgetInfo::labeled(Role::Image, ui.is_enabled(), text)
         });
         let painter = ui.painter_at(area);
         let (pointer, mut hit) = (response.hover_pos(), None::<(At, Rect)>);
@@ -524,7 +525,7 @@ impl App {
 
         if let Some((at, rect)) = hit {
             let outline = Stroke::new(2.0_f32, Color32::WHITE);
-            painter.rect_stroke(rect, Rounding::ZERO, outline);
+            painter.rect_stroke(rect, CornerRadius::ZERO, outline, StrokeKind::Inside);
             if let Some(n) = l.root.get(&at) {
                 let tip = format!("{}\n{}", l.path_of(&at).display(), human(n.size));
                 let response = response.on_hover_text_at_pointer(tip);
@@ -580,9 +581,14 @@ impl App {
         });
     }
 
-    fn draw(&mut self, ctx: &egui::Context) {
+    /// Keeps work moving, also while the window is minimised and not drawn.
+    fn background(&mut self, ctx: &egui::Context) {
         self.poll(ctx);
         self.security.poll(ctx);
+    }
+
+    fn draw(&mut self, ui: &mut Ui) {
+        let ctx = &ui.ctx().clone();
         if self.running.is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
@@ -591,7 +597,7 @@ impl App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.message = "Mosaic can close once this has finished.".into();
         }
-        titlebar::show(ctx, |ui| self.tabs(ui));
+        titlebar::show(ui, |ui| self.tabs(ui));
 
         // Nothing behind a question reacts, and the tree rests while items leave it.
         // During a scan the old results can be browsed, but not deleted from.
@@ -599,11 +605,11 @@ impl App {
         let busy = asking || self.recycling.is_some();
         // Drive and folder controls mean nothing on the Cleanup screen.
         if !matches!(self.tab, Tab::Cleanup | Tab::Security) {
-            egui::TopBottomPanel::top("top").show(ctx, |ui| {
+            egui::Panel::top("top").show(ui, |ui| {
                 ui.add_enabled_ui(!busy, |ui| self.top_bar(ui));
             });
         }
-        egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| {
+        egui::Panel::bottom("bottom").show(ui, |ui| {
             ui.add_enabled_ui(!asking, |ui| match self.tab {
                 Tab::Cleanup => self.cleanup.footer(ui),
                 // Its results show on the screen itself.
@@ -612,12 +618,12 @@ impl App {
             });
         });
         if self.tab == Tab::Explore && self.loaded.is_some() {
-            let panel = egui::SidePanel::left("tree").default_width(460.0);
-            panel.show(ctx, |ui| {
+            let panel = egui::Panel::left("tree").default_size(460.0);
+            panel.show(ui, |ui| {
                 ui.add_enabled_ui(!busy, |ui| self.tree(ui));
             });
         }
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             ui.add_enabled_ui(!busy, |ui| match self.tab {
                 Tab::Explore => self.map(ui),
                 Tab::Largest => self.largest(ui),
@@ -633,8 +639,12 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        self.draw(ctx);
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.background(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.draw(ui);
     }
 }
 
@@ -658,12 +668,18 @@ mod tests {
         Ok(())
     }
 
+    /// What `eframe` does for each frame.
+    fn show(app: &mut App, ui: &mut Ui) {
+        app.background(&ui.ctx().clone());
+        app.draw(ui);
+    }
+
     fn wait(app: &mut App, screen: &mut Screen, label: &str) {
-        screen.wait_for(label, |s| s.frame(|ctx| app.draw(ctx)));
+        screen.wait_for(label, |s| s.frame(|ui| show(app, ui)));
     }
 
     fn click(app: &mut App, screen: &mut Screen, label: &str) {
-        screen.click(label, |s| s.frame(|ctx| app.draw(ctx)));
+        screen.click(label, |s| s.frame(|ui| show(app, ui)));
     }
 
     fn scanned(dir: &Path, recycler: Recycler) -> (App, Screen) {
@@ -672,7 +688,7 @@ mod tests {
         app.start(screen.context());
         wait(&mut app, &mut screen, "scanned in");
         // The list has to be drawn once more before its rows have a place.
-        screen.frame(|ctx| app.draw(ctx));
+        screen.frame(|ui| show(&mut app, ui));
         (app, screen)
     }
 
@@ -710,9 +726,9 @@ mod tests {
         let file = dir.file("one.bin", MB);
         let (mut app, mut screen) = scanned(&dir, stand_in);
         click(&mut app, &mut screen, "one.bin,");
-        screen.press(Key::Delete, |s| s.frame(|ctx| app.draw(ctx)));
+        screen.press(Key::Delete, |s| s.frame(|ui| show(&mut app, ui)));
         assert_eq!(app.confirm, Some(vec![vec![0]]));
-        screen.press(Key::Escape, |s| s.frame(|ctx| app.draw(ctx)));
+        screen.press(Key::Escape, |s| s.frame(|ui| show(&mut app, ui)));
         assert!(app.confirm.is_none() && file.exists());
     }
 

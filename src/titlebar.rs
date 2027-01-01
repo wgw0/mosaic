@@ -1,8 +1,8 @@
 //! Our own title bar, replacing the Windows one: drag, window buttons, resizing.
 
 use eframe::egui::{
-    self, vec2, Color32, CursorIcon, Id, Rect, ResizeDirection, Rounding, Sense, Stroke, Ui,
-    ViewportCommand, WidgetInfo, WidgetType,
+    self, vec2, Color32, CornerRadius, CursorIcon, Id, Rect, ResizeDirection, Role, Sense, Stroke,
+    StrokeKind, Ui, ViewportCommand, WidgetInfo,
 };
 
 pub const HEIGHT: f32 = 38.0;
@@ -21,15 +21,16 @@ fn maximised(ctx: &egui::Context) -> bool {
 }
 
 /// Draws the strip. `contents` sits on the left; empty space moves the window.
-pub fn show(ctx: &egui::Context, contents: impl FnOnce(&mut Ui)) {
-    let frame = egui::Frame::none().fill(Color32::from_rgb(10, 14, 20));
-    egui::TopBottomPanel::top("titlebar")
-        .exact_height(HEIGHT)
+pub fn show(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    let ctx = &ui.ctx().clone();
+    let frame = egui::Frame::new().fill(Color32::from_rgb(10, 14, 20));
+    egui::Panel::top("titlebar")
+        .exact_size(HEIGHT)
         .frame(frame)
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             let bar = ui.max_rect();
             // Added first, so buttons and tabs drawn over it take priority.
-            let drag = ui.interact(bar, Id::new("titlebar-drag"), Sense::click_and_drag());
+            let drag = ui.interact(bar, Id::unique("titlebar-drag"), Sense::click_and_drag());
             if drag.double_clicked() {
                 ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximised(ctx)));
             } else if drag.drag_started_by(egui::PointerButton::Primary) {
@@ -38,7 +39,7 @@ pub fn show(ctx: &egui::Context, contents: impl FnOnce(&mut Ui)) {
 
             let mut left = bar;
             left.max.x -= 3.0 * BUTTON;
-            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(left), |ui| {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.add_space(12.0);
                     contents(ui);
@@ -57,7 +58,7 @@ pub fn show(ctx: &egui::Context, contents: impl FnOnce(&mut Ui)) {
 fn window_button(ui: &mut Ui, rect: Rect, button: Button) {
     let response = ui.interact(
         rect,
-        Id::new(("window-button", button as u8)),
+        Id::unique(("window-button", button as u8)),
         Sense::click(),
     );
     response.widget_info(|| {
@@ -66,7 +67,7 @@ fn window_button(ui: &mut Ui, rect: Rect, button: Button) {
             Button::Maximise => "Maximise or restore",
             Button::Close => "Close",
         };
-        WidgetInfo::labeled(WidgetType::Button, true, name)
+        WidgetInfo::labeled(Role::Button, true, name)
     });
     let ctx = ui.ctx().clone();
     let mut color = Color32::from_gray(200);
@@ -75,7 +76,7 @@ fn window_button(ui: &mut Ui, rect: Rect, button: Button) {
             Button::Close => Color32::from_rgb(196, 43, 28),
             _ => Color32::from_gray(45),
         };
-        ui.painter().rect_filled(rect, Rounding::ZERO, fill);
+        ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
         color = Color32::WHITE;
     }
     // Drawn as lines so no icon font is needed.
@@ -87,7 +88,7 @@ fn window_button(ui: &mut Ui, rect: Rect, button: Button) {
             painter.hline(icon.x_range(), c.y, stroke);
         }
         Button::Maximise => {
-            painter.rect_stroke(icon, Rounding::ZERO, stroke);
+            painter.rect_stroke(icon, CornerRadius::ZERO, stroke, StrokeKind::Middle);
         }
         Button::Close => {
             painter.line_segment([icon.left_top(), icon.right_bottom()], stroke);
@@ -108,7 +109,7 @@ pub fn resize_edges(ctx: &egui::Context) {
     if maximised(ctx) {
         return;
     }
-    let area = ctx.screen_rect();
+    let area = ctx.viewport_rect();
     let Some(p) = ctx.input(|i| i.pointer.hover_pos()) else {
         return;
     };

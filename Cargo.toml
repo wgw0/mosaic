@@ -6,7 +6,14 @@ license = "MIT"
 publish = false
 
 [dependencies]
-eframe = "0.29"
+eframe = { version = "0.38", default-features = false, features = [
+    "accesskit",
+    "clipboard",
+    "default_fonts",
+    "glow",
+    # For file names in scripts the built-in font lacks.
+    "system_fonts",
+] }
 rayon = "1"
 
 [target.'cfg(windows)'.dependencies]

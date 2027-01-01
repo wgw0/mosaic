@@ -80,17 +80,20 @@ impl Screen {
     }
 
     /// Draws one frame, half a second after the last, with any waiting input.
-    pub fn frame(&mut self, mut draw: impl FnMut(&egui::Context)) {
+    pub fn frame(&mut self, mut draw: impl FnMut(&mut egui::Ui)) {
         self.time += 0.5;
+        let mut events = vec![Event::ModifiersChanged(self.modifiers)];
+        events.append(&mut self.events);
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 600.0))),
             time: Some(self.time),
-            modifiers: self.modifiers,
-            events: std::mem::take(&mut self.events),
+            events,
             ..Default::default()
         };
-        let output = self.ctx.run(input, |ctx| draw(ctx));
-        let nodes = output.platform_output.accesskit_update.unwrap().nodes;
+        let output = self.ctx.run_ui(input, |ui| draw(ui));
+        let update = output.platform_output.accesskit_update.clone();
+        output.drop_without_applying_deltas();
+        let nodes = update.unwrap().nodes;
         self.named = nodes
             .iter()
             .filter_map(|(_, node)| {
@@ -99,7 +102,10 @@ impl Screen {
                     pos2(b.x0 as f32, b.y0 as f32),
                     pos2(b.x1 as f32, b.y1 as f32),
                 );
-                Some((node.name()?.to_string(), Rect::from_min_max(from, to)))
+                Some((
+                    node.label().or(node.value())?.to_string(),
+                    Rect::from_min_max(from, to),
+                ))
             })
             .collect();
     }
