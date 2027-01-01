@@ -22,6 +22,15 @@ pub struct Target {
     pub prefix: Option<&'static str>,
     /// False for things that are safe to lose but slow to get back.
     pub suggested: bool,
+    /// The program that uses these files, which must be closed first.
+    pub app: Option<App>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct App {
+    pub name: &'static str,
+    /// In lower case, as `system::running` gives them.
+    pub exe: &'static str,
 }
 
 #[derive(Default)]
@@ -29,7 +38,6 @@ pub struct Counter {
     pub bytes: AtomicU64,
     pub files: AtomicU64,
     pub skipped: AtomicU64,
-    pub stop: AtomicBool,
 }
 
 /// The folders to offer, limited to those that exist. `var` reads an
@@ -73,6 +81,11 @@ pub fn targets(var: impl Fn(&str) -> Option<PathBuf>) -> Vec<Target> {
         min_age: Duration::ZERO,
         prefix: None,
         suggested,
+        app: None,
+    };
+    let of = |name, exe, target: Target| Target {
+        app: Some(App { name, exe }),
+        ..target
     };
 
     let mut all = vec![
@@ -106,29 +119,45 @@ pub fn targets(var: impl Fn(&str) -> Option<PathBuf>) -> Vec<Target> {
             under(&local, &["D3DSCache", "NVIDIA/DXCache", "NVIDIA/GLCache"]),
             true,
         ),
-        target(
-            "Google Chrome cache",
-            "Saved copies of web content. Close Chrome first.",
-            browser("Google/Chrome/User Data"),
-            true,
+        of(
+            "Google Chrome",
+            "chrome.exe",
+            target(
+                "Google Chrome cache",
+                "Saved copies of web content. Close Chrome first.",
+                browser("Google/Chrome/User Data"),
+                true,
+            ),
         ),
-        target(
-            "Microsoft Edge cache",
-            "Saved copies of web content. Close Edge first.",
-            browser("Microsoft/Edge/User Data"),
-            true,
+        of(
+            "Microsoft Edge",
+            "msedge.exe",
+            target(
+                "Microsoft Edge cache",
+                "Saved copies of web content. Close Edge first.",
+                browser("Microsoft/Edge/User Data"),
+                true,
+            ),
         ),
-        target(
-            "Discord cache",
-            "Downloaded images and media. Close Discord first.",
-            under(&roaming, &["discord/Cache", "discord/Code Cache"]),
-            true,
+        of(
+            "Discord",
+            "discord.exe",
+            target(
+                "Discord cache",
+                "Downloaded images and media. Close Discord first.",
+                under(&roaming, &["discord/Cache", "discord/Code Cache"]),
+                true,
+            ),
         ),
-        target(
-            "Visual Studio Code cache",
-            "Rebuilt when Code next starts. Close it first.",
-            under(&roaming, &["Code/Cache", "Code/CachedData"]),
-            true,
+        of(
+            "Visual Studio Code",
+            "code.exe",
+            target(
+                "Visual Studio Code cache",
+                "Rebuilt when Code next starts. Close it first.",
+                under(&roaming, &["Code/Cache", "Code/CachedData"]),
+                true,
+            ),
         ),
         target(
             "npm download cache",
@@ -179,21 +208,22 @@ fn old_enough(m: &fs::Metadata, min_age: Duration) -> bool {
 }
 
 /// Adds up what cleaning would remove, or removes it when `delete` is true.
-pub fn run(target: &Target, delete: bool, counter: &Counter) {
+/// Stops soon after `stop` turns true.
+pub fn run(target: &Target, delete: bool, counter: &Counter, stop: &AtomicBool) {
     for root in &target.roots {
         // Checked again here in case it changed since the list was made.
         if is_real_dir(root) {
-            walk(root, target, delete, counter);
+            walk(root, target, delete, counter, stop);
         }
     }
 }
 
-fn walk(dir: &Path, target: &Target, delete: bool, counter: &Counter) {
+fn walk(dir: &Path, target: &Target, delete: bool, counter: &Counter, stop: &AtomicBool) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
-        if counter.stop.load(Relaxed) {
+        if stop.load(Relaxed) {
             return;
         }
         let Ok(kind) = entry.file_type() else {
@@ -208,7 +238,7 @@ fn walk(dir: &Path, target: &Target, delete: bool, counter: &Counter) {
             if target.prefix.is_none() {
                 // Decide before deleting inside it, which changes its date.
                 let removable = old_enough(&meta, target.min_age);
-                walk(&path, target, delete, counter);
+                walk(&path, target, delete, counter, stop);
                 if delete && removable {
                     // Only succeeds if the folder is now empty.
                     let _ = fs::remove_dir(&path);
@@ -235,13 +265,7 @@ fn walk(dir: &Path, target: &Target, delete: bool, counter: &Counter) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn sandbox(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("mosaic-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::testing::Sandbox;
 
     fn target(root: PathBuf) -> Target {
         Target {
@@ -251,66 +275,117 @@ mod tests {
             min_age: Duration::ZERO,
             prefix: None,
             suggested: true,
+            app: None,
         }
+    }
+
+    fn clean(target: &Target, delete: bool) -> Counter {
+        let counter = Counter::default();
+        run(target, delete, &counter, &AtomicBool::new(false));
+        counter
     }
 
     #[test]
     fn cleans_inside_the_folder_only() {
-        let dir = sandbox("clean");
-        let (cache, keep) = (dir.join("cache"), dir.join("keep"));
-        fs::create_dir_all(cache.join("sub")).unwrap();
-        fs::create_dir_all(&keep).unwrap();
-        fs::write(cache.join("sub").join("a"), [0u8; 5]).unwrap();
-        fs::write(keep.join("precious"), "x").unwrap();
-        // A junction inside the cache that points outside it.
-        #[cfg(windows)]
-        assert!(std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(cache.join("way-out"))
-            .arg(&keep)
-            .output()
-            .unwrap()
-            .status
-            .success());
+        let dir = Sandbox::new("clean");
+        let file = dir.file("cache/sub/a", 5);
+        let precious = dir.file("keep/precious", 1);
+        dir.junction("cache/way-out", "keep");
 
-        let measured = Counter::default();
-        run(&target(cache.clone()), false, &measured);
-        assert_eq!(measured.bytes.load(Relaxed), 5);
-        assert!(cache.join("sub").join("a").exists());
+        let cache = target(dir.join("cache"));
+        assert_eq!(clean(&cache, false).bytes.load(Relaxed), 5);
+        assert!(file.exists(), "measuring deletes nothing");
 
-        run(&target(cache.clone()), true, &Counter::default());
-        assert!(cache.exists(), "the folder itself stays");
-        assert!(!cache.join("sub").exists());
-        assert!(keep.join("precious").exists(), "never follows a junction");
-        fs::remove_dir_all(&dir).unwrap();
+        clean(&cache, true);
+        assert!(dir.join("cache").exists(), "the folder itself stays");
+        assert!(!dir.join("cache/sub").exists());
+        assert!(precious.exists(), "never follows a junction");
+    }
+
+    #[test]
+    fn refuses_a_root_that_is_a_junction() {
+        let dir = Sandbox::new("clean-root");
+        let precious = dir.file("keep/precious", 1);
+        dir.junction("cache", "keep");
+        clean(&target(dir.join("cache")), true);
+        assert!(precious.exists());
     }
 
     #[test]
     fn leaves_recent_and_unmatched_files() {
-        let dir = sandbox("age");
-        fs::write(dir.join("new.tmp"), "x").unwrap();
-        fs::write(dir.join("thumbcache_1.db"), "x").unwrap();
+        let dir = Sandbox::new("age");
+        let (new, thumbs) = (dir.file("new.tmp", 1), dir.file("thumbcache_1.db", 1));
 
         let recent = Target {
             min_age: DAY,
-            ..target(dir.clone())
+            ..target(dir.to_path_buf())
         };
-        run(&recent, true, &Counter::default());
-        assert!(dir.join("new.tmp").exists());
+        clean(&recent, true);
+        assert!(new.exists());
 
-        let thumbs = Target {
+        let matching = Target {
             prefix: Some("thumbcache_"),
-            ..target(dir.clone())
+            ..target(dir.to_path_buf())
         };
-        run(&thumbs, true, &Counter::default());
-        assert!(dir.join("new.tmp").exists());
-        assert!(!dir.join("thumbcache_1.db").exists());
-        fs::remove_dir_all(&dir).unwrap();
+        clean(&matching, true);
+        assert!(new.exists());
+        assert!(!thumbs.exists());
+    }
+
+    #[test]
+    fn stops_when_told() {
+        let dir = Sandbox::new("stop");
+        let file = dir.file("a", 1);
+        let counter = Counter::default();
+        run(
+            &target(dir.to_path_buf()),
+            true,
+            &counter,
+            &AtomicBool::new(true),
+        );
+        assert!(file.exists());
     }
 
     #[test]
     fn missing_or_relative_variables_offer_nothing() {
         assert!(targets(|_| None).is_empty());
         assert!(targets(|_| Some(PathBuf::from("relative"))).is_empty());
+    }
+
+    /// The folders offered when `local` is the only variable set.
+    fn offered(local: &Path) -> Vec<Target> {
+        targets(|key| (key == "LOCALAPPDATA").then(|| local.to_path_buf()))
+    }
+
+    #[test]
+    fn browser_cleaning_keeps_history_and_sign_ins() {
+        for (folder, name, exe) in [
+            ("Google/Chrome", "Google Chrome", "chrome.exe"),
+            ("Microsoft/Edge", "Microsoft Edge", "msedge.exe"),
+        ] {
+            let dir = Sandbox::new(exe);
+            let data = format!("{folder}/User Data");
+            let caches = [
+                dir.file(&format!("{data}/Default/Cache/Cache_Data/f_1"), 1),
+                dir.file(&format!("{data}/Default/Code Cache/js/x"), 1),
+                dir.file(&format!("{data}/Profile 2/Cache/f_2"), 1),
+            ];
+            let kept = [
+                dir.file(&format!("{data}/Default/History"), 1),
+                dir.file(&format!("{data}/Default/Login Data"), 1),
+                dir.file(&format!("{data}/Default/Network/Cookies"), 1),
+                dir.file(&format!("{data}/Profile 2/Bookmarks"), 1),
+                dir.file(&format!("{data}/Crashpad/Cache/x"), 1),
+                dir.file(&format!("{data}/Local State"), 1),
+            ];
+            let offered = offered(&dir);
+            assert_eq!(offered.len(), 1);
+            assert_eq!(offered[0].app, Some(App { name, exe }));
+            assert_eq!(offered[0].roots.len(), 3, "only folders that exist");
+
+            clean(&offered[0], true);
+            assert!(caches.iter().all(|f| !f.exists()));
+            assert!(kept.iter().all(|f| f.exists()));
+        }
     }
 }

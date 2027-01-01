@@ -14,6 +14,8 @@ pub struct Selection {
     /// What was already picked when a Ctrl-drag began.
     base: BTreeSet<At>,
     pub dragging: bool,
+    /// The row the keyboard moves from.
+    pub cursor: Option<At>,
 }
 
 /// The rows between two entries, both included. Empty if either is not shown.
@@ -27,6 +29,7 @@ fn range(rows: &[At], a: &At, b: &At) -> Vec<At> {
 
 impl Selection {
     pub fn click(&mut self, rows: &[At], at: &At, ctrl: bool, shift: bool) {
+        self.cursor = Some(at.clone());
         let span = match (&self.anchor, shift) {
             (Some(anchor), true) => range(rows, anchor, at),
             _ => Vec::new(),
@@ -55,6 +58,7 @@ impl Selection {
             BTreeSet::new()
         };
         self.anchor = Some(at.clone());
+        self.cursor = Some(at.clone());
         self.dragging = true;
         self.picked = self.base.clone();
         self.picked.insert(at.clone());
@@ -80,22 +84,23 @@ impl Selection {
             .retain(|p| p == folder || !p.starts_with(folder));
     }
 
-    /// (bytes, files) selected. Something inside a selected folder counts once.
-    pub fn total(&self, root: &Node) -> (u64, u64) {
-        let mut counted: Option<&At> = None;
-        let mut total = (0, 0);
+    /// What is selected, leaving out anything inside a selected folder.
+    pub fn tops(&self) -> Vec<&At> {
+        let mut tops: Vec<&At> = Vec::new();
         // Sorted order puts every folder directly before what is inside it.
         for at in &self.picked {
-            if counted.is_some_and(|folder| at.starts_with(folder)) {
-                continue;
-            }
-            if let Some(node) = root.get(at) {
-                total.0 += node.size;
-                total.1 += node.files;
-                counted = Some(at);
+            if !tops.last().is_some_and(|folder| at.starts_with(folder)) {
+                tops.push(at);
             }
         }
-        total
+        tops
+    }
+
+    /// (bytes, files) selected. Something inside a selected folder counts once.
+    pub fn total(&self, root: &Node) -> (u64, u64) {
+        let tops = self.tops();
+        let nodes = tops.iter().filter_map(|at| root.get(at));
+        nodes.fold((0, 0), |sum, n| (sum.0 + n.size, sum.1 + n.files))
     }
 }
 
@@ -137,16 +142,18 @@ mod tests {
 
     #[test]
     fn nested_items_count_once() {
-        let node = |size, children: Vec<Node>| Node {
-            name: "n".into(),
-            size,
-            files: 1,
-            dir: !children.is_empty(),
-            children,
+        let root = Node::folder(
+            "x",
+            vec![
+                Node::folder("big", vec![Node::file("inside", 10)]),
+                Node::file("small", 5),
+            ],
+        );
+        let mut s = Selection {
+            picked: BTreeSet::from([vec![0], vec![0, 0], vec![1]]),
+            ..Default::default()
         };
-        let root = node(15, vec![node(10, vec![node(10, vec![])]), node(5, vec![])]);
-        let mut s = Selection::default();
-        s.picked = BTreeSet::from([vec![0], vec![0, 0], vec![1]]);
+        assert_eq!(s.tops(), [&vec![0], &vec![1]]);
         assert_eq!(s.total(&root).0, 15);
         s.picked.insert(vec![]);
         assert_eq!(s.total(&root).0, 15);

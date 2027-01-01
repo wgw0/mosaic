@@ -3,10 +3,18 @@
 mod app;
 mod clean;
 mod cleanup;
+mod kinds;
+mod list;
+mod loaded;
+mod map;
+mod recycling;
 mod scan;
 mod security;
 mod selection;
 mod system;
+mod task;
+#[cfg(test)]
+mod testing;
 mod threats;
 mod titlebar;
 mod treemap;

@@ -2,7 +2,7 @@
 
 use eframe::egui::{
     self, vec2, Color32, CursorIcon, Id, Rect, ResizeDirection, Rounding, Sense, Stroke, Ui,
-    ViewportCommand,
+    ViewportCommand, WidgetInfo, WidgetType,
 };
 
 pub const HEIGHT: f32 = 38.0;
@@ -60,6 +60,14 @@ fn window_button(ui: &mut Ui, rect: Rect, button: Button) {
         Id::new(("window-button", button as u8)),
         Sense::click(),
     );
+    response.widget_info(|| {
+        let name = match button {
+            Button::Minimise => "Minimise",
+            Button::Maximise => "Maximise or restore",
+            Button::Close => "Close",
+        };
+        WidgetInfo::labeled(WidgetType::Button, true, name)
+    });
     let ctx = ui.ctx().clone();
     let mut color = Color32::from_gray(200);
     if response.hovered() {
