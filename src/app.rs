@@ -131,6 +131,8 @@ pub struct App {
     tab: Tab,
     zoom: At,
     selection: Selection,
+    /// A row the tree should scroll to on its next frame.
+    reveal: Option<At>,
     open: HashSet<At>,
     query: String,
     found: Vec<At>,
@@ -158,6 +160,7 @@ impl App {
             tab: Tab::Explore,
             zoom: Vec::new(),
             selection: Selection::default(),
+            reveal: None,
             open: HashSet::new(),
             query: String::new(),
             found: Vec::new(),
@@ -251,6 +254,10 @@ impl App {
             self.open.insert(at[..n].to_vec());
         }
         self.selection.click(&[], &at, ctrl, false);
+        // Search results may not include it, so go back to the tree.
+        self.query.clear();
+        self.found.clear();
+        self.reveal = Some(at);
     }
 
     fn delete(&mut self, at: At) {
@@ -432,6 +439,7 @@ impl App {
         {
             self.search();
         }
+        let reveal = self.reveal.take();
         let Some(l) = &self.loaded else { return };
         let searching = !self.query.trim().is_empty();
         let rows = if searching {
@@ -442,7 +450,16 @@ impl App {
             rows
         };
         header(ui, if searching { "Matches" } else { "Name" });
-        let toggle = list(ui, "tree", l, &rows, !searching, &self.open, &mut self.selection);
+        let toggle = list(
+            ui,
+            "tree",
+            l,
+            &rows,
+            !searching,
+            &self.open,
+            &mut self.selection,
+            reveal.as_ref(),
+        );
         if let Some(at) = toggle {
             if self.open.remove(&at) {
                 self.selection.close(&at);
@@ -468,6 +485,24 @@ impl App {
             }
         });
 
+        ui.horizontal(|ui| {
+            let one = self.selection.single();
+            match one.and_then(|at| Some((at, l.root.get(at)?))) {
+                Some((at, n)) => {
+                    let path = l.root.path(&l.path, at).display().to_string();
+                    if ui.button("Copy path").clicked() {
+                        ui.ctx().copy_text(path.clone());
+                    }
+                    let text = format!("{}  {path}", human(n.size));
+                    ui.add(egui::Label::new(RichText::new(text).strong()).truncate());
+                }
+                None => {
+                    ui.add_enabled(false, egui::Button::new("Copy path"));
+                    ui.label(RichText::new("Click a block to see where it is.").weak());
+                }
+            }
+        });
+
         let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
         let pointer = response.hover_pos();
         let mut hit = None;
@@ -487,6 +522,8 @@ impl App {
                 } else if response.clicked() {
                     let ctrl = response.ctx.input(|i| i.modifiers.command);
                     self.select(at, ctrl);
+                    // The tree is drawn first, so it needs one more frame.
+                    response.ctx.request_repaint();
                 }
             }
         }
@@ -498,7 +535,16 @@ impl App {
     fn largest(&mut self, ui: &mut Ui) {
         let Some(l) = &self.loaded else { return };
         ui.label(format!("The {} largest files", l.largest.len()));
-        list(ui, "largest", l, &l.largest, false, &self.open, &mut self.selection);
+        list(
+            ui,
+            "largest",
+            l,
+            &l.largest,
+            false,
+            &self.open,
+            &mut self.selection,
+            None,
+        );
     }
 
     fn types(&mut self, ui: &mut Ui) {
@@ -555,6 +601,7 @@ fn list(
     as_tree: bool,
     open: &HashSet<At>,
     selection: &mut Selection,
+    reveal: Option<&At>,
 ) -> Option<At> {
     let mut toggle = None;
     let (ctrl, shift, down, pointer) = ui.input(|i| {
@@ -568,11 +615,17 @@ fn list(
     if !down {
         selection.dragging = false;
     }
-    egui::ScrollArea::vertical()
+    let mut scroll = egui::ScrollArea::vertical()
         .id_salt(id)
         .auto_shrink(false)
         // Dragging selects here, so it must not scroll.
-        .drag_to_scroll(false)
+        .drag_to_scroll(false);
+    if let Some(i) = reveal.and_then(|at| rows.iter().position(|r| r == at)) {
+        // Puts the row in the middle of the list.
+        let top = i as f32 * (ROW + ui.spacing().item_spacing.y);
+        scroll = scroll.vertical_scroll_offset((top - ui.available_height() / 2.0).max(0.0));
+    }
+    scroll
         .show_rows(ui, ROW, rows.len(), |ui, range| {
             // Dragging past the top or bottom scrolls the list.
             if let (true, Some(p)) = (selection.dragging, pointer) {
@@ -788,6 +841,68 @@ mod tests {
         assert_eq!(of("mystery"), "Other");
     }
 
+    #[test]
+    fn revealing_scrolls_to_a_far_row() {
+        let children = (0..200)
+            .map(|i| Node {
+                name: i.to_string().into(),
+                size: 1,
+                files: 1,
+                dir: false,
+                children: Vec::new(),
+            })
+            .collect();
+        let l = Loaded {
+            path: "C:\\x".into(),
+            root: Node {
+                name: "x".into(),
+                size: 200,
+                files: 200,
+                dir: true,
+                children,
+            },
+            largest: Vec::new(),
+            types: [(0, 0); TYPES.len()],
+            errors: 0,
+            seconds: 0.0,
+            space: None,
+        };
+        let rows: Vec<At> = (0..200).map(|i| vec![i]).collect();
+        let ctx = egui::Context::default();
+        let mut selection = Selection::default();
+        let mut time = 0.0;
+        let mut frame = |selection: &mut Selection, events: Vec<Event>, reveal: Option<&At>| {
+            time += 0.5;
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 400.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    list(ui, "t", &l, &rows, false, &HashSet::new(), selection, reveal);
+                });
+            });
+        };
+        frame(&mut selection, vec![], None);
+        frame(&mut selection, vec![], Some(&rows[150]));
+        frame(&mut selection, vec![], None);
+        // Clicking the middle of the list should now hit row 150 or a neighbour.
+        let middle = pos2(200.0, 200.0);
+        for pressed in [true, false] {
+            let click = Event::PointerButton {
+                pos: middle,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            frame(&mut selection, vec![Event::PointerMoved(middle), click], None);
+        }
+        let row = selection.single().expect("a row is there")[0];
+        assert!((148..=152).contains(&row), "landed on {row}");
+    }
+
     /// Feeds real mouse events through the list, as the window would.
     #[test]
     fn dragging_and_ctrl_clicking_rows() {
@@ -828,7 +943,7 @@ mod tests {
             };
             let _ = ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    list(ui, "t", &l, &rows, false, &HashSet::new(), selection);
+                    list(ui, "t", &l, &rows, false, &HashSet::new(), selection, None);
                 });
             });
         };
