@@ -138,7 +138,7 @@ fn walk(dir: &Path, depth: usize, flags: &mut Vec<Flag>) {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Verdict {
     Clean,
     Threat,

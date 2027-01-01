@@ -681,7 +681,7 @@ fn label(painter: &egui::Painter, rect: Rect, node: &Node) {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll();
-        self.security.poll();
+        self.security.poll(ctx);
         if self.running.is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }

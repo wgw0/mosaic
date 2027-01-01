@@ -20,7 +20,9 @@ The folders and sizes in both screenshots are made up.
 
 The Security screen looks through Downloads and your temporary folder for programs without a trusted signature, scripts, and names dressed up as documents such as `invoice.pdf.exe`. A flag means the file is worth checking. Plenty of harmless files will get one.
 
-Mosaic has no malware detection of its own. **Scan with Defender** asks Microsoft Defender to look at one file or folder and report what it finds without changing it, so you deal with any threat in Windows Security. A clean result doesn't prove a file is safe. If another antivirus has taken over from Defender, the scan may not run.
+Mosaic has no malware detection of its own. **Scan with Defender** asks Microsoft Defender to look at one file or folder, and **Scan all with Defender** goes through every flagged file in turn. Defender reports what it finds without changing anything, so you deal with any threat in Windows Security. A clean result doesn't prove a file is safe. If another antivirus has taken over from Defender, the scan may not run.
+
+**Save report** writes the flagged files and their scan results to a text file in Downloads. The file contains full paths, including your user name, so check it before sharing.
 
 ## Build it
 
