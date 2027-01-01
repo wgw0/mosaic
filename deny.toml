@@ -1,0 +1,7 @@
+# Mosaic only runs on Windows, so advisories in Linux-only libraries do not count.
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+
+[advisories]
+# A library nobody maintains is worth knowing about only if we chose it ourselves.
+unmaintained = "workspace"
